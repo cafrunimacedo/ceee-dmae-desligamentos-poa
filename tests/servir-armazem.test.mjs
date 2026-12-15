@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { montarResposta } from '../lib/servir.js';
-import { explicarErro, abrirFirestore, ErroConfiguracao } from '../lib/armazem.js';
+import { explicarErro, abrirFirestore, ErroConfiguracao, lerContaDeServico } from '../lib/armazem.js';
 import { criarArmazemFalso } from './apoio/armazem-falso.mjs';
 
 const AGORA = new Date('2026-12-15T14:30:00Z');
@@ -49,6 +49,38 @@ test('abrirFirestore: chave ausente ou inválida dá motivo claro', () => {
   assert.throws(() => abrirFirestore({}), (e) => e instanceof ErroConfiguracao && /^FALTA_CONFIGURACAO/.test(e.message));
   assert.throws(() => abrirFirestore({ FIREBASE_SERVICE_ACCOUNT: '{nao e json' }), (e) => /^CONFIGURACAO_INVALIDA: .*JSON/.test(e.message));
   assert.throws(() => abrirFirestore({ FIREBASE_SERVICE_ACCOUNT: '{"a":1}' }), (e) => /^CONFIGURACAO_INVALIDA: .*conta de serviço/.test(e.message));
+});
+
+const SEGREDO = 'MIIEvQIBADANBgkqSEGREDOSEGREDO';
+const CONTA = { type: 'service_account', project_id: 'p', client_email: 'x@p.iam.gserviceaccount.com', private_key: `-----BEGIN PRIVATE KEY-----\n${SEGREDO}\n-----END PRIVATE KEY-----\n` };
+const JSON_OK = JSON.stringify(CONTA, null, 2);
+
+test('lerContaDeServico: aceita o arquivo como veio e os estragos comuns ao colar', () => {
+  assert.deepEqual(lerContaDeServico(JSON_OK), CONTA);
+  assert.deepEqual(lerContaDeServico(`  ${JSON_OK}\n`), CONTA); // espaços
+  assert.deepEqual(lerContaDeServico(`'${JSON_OK}'`), CONTA); // aspas simples em volta
+  assert.deepEqual(lerContaDeServico(JSON.stringify(JSON_OK)), CONTA); // JSON dentro de aspas
+  assert.deepEqual(lerContaDeServico(Buffer.from(JSON_OK).toString('base64')), CONTA); // base64
+  // private_key com quebras de linha de verdade (\n virou Enter ao copiar)
+  const quebrado = JSON_OK.replace(/\\n/g, '\n');
+  assert.throws(() => JSON.parse(quebrado));
+  assert.deepEqual(lerContaDeServico(quebrado), CONTA);
+  assert.deepEqual(lerContaDeServico(quebrado.replace(/\n/g, '\r\n')), CONTA); // Windows
+});
+
+test('lerContaDeServico: chave cortada dá pistas sem mostrar o conteúdo', () => {
+  const cortada = JSON_OK.slice(0, 120);
+  let msg = '';
+  try {
+    lerContaDeServico(cortada);
+  } catch (e) {
+    msg = e.message;
+  }
+  assert.match(msg, /^CONFIGURACAO_INVALIDA: FIREBASE_SERVICE_ACCOUNT não é um JSON válido \(/);
+  assert.match(msg, /120 caracteres/);
+  assert.match(msg, /começa com "\{"/);
+  assert.match(msg, /parece cortada no fim/);
+  assert.ok(!msg.includes('MIIE') && !msg.includes('SEGREDO') && !msg.includes('x@p'), 'a mensagem não pode mostrar a chave');
 });
 
 test('explicarErro traduz os erros mais comuns do Firestore', () => {
