@@ -18,6 +18,11 @@
     .icone { width: 1.25rem; height: 1.25rem; flex: none; }
     .icone-sm { width: 1rem; height: 1rem; flex: none; }
     [hidden] { display: none !important; }
+    /* Mapa (Leaflet): letra do app, balões e marcadores dos seus lugares. */
+    .leaflet-container { font: inherit; }
+    .leaflet-popup-content { margin: 12px 14px; min-width: 200px; }
+    .lugar-no-mapa { background: none; border: 0; }
+    .lugar-no-mapa > span { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; }
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 antialiased">
@@ -44,6 +49,10 @@
     <section id="fontes" class="mb-5 space-y-2" aria-label="Situação das fontes"></section>
 
     <div class="sticky top-0 z-10 -mx-4 mb-4 bg-slate-50/95 px-4 py-2 backdrop-blur">
+      <div class="mb-2 grid grid-cols-2 gap-1 rounded-xl border border-slate-300 bg-white p-1" role="group" aria-label="Ver como">
+        <button type="button" data-vista="lista" class="vista"><span data-icone="lista"></span> Lista</button>
+        <button type="button" data-vista="mapa" class="vista"><span data-icone="mapa"></span> Mapa da água</button>
+      </div>
       <label for="busca" class="sr-only">Buscar rua ou bairro</label>
       <div class="relative">
         <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" data-icone="buscar"></span>
@@ -51,7 +60,7 @@
           placeholder="Buscar bairro ou rua (ex.: Petrópolis)"
           class="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-3 text-base shadow-sm outline-none focus:border-slate-500 focus:ring-2 focus:ring-slate-200">
       </div>
-      <div class="mt-2 flex gap-2" role="group" aria-label="Filtrar por serviço">
+      <div id="filtros" class="mt-2 flex flex-wrap gap-2" role="group" aria-label="Filtrar por serviço">
         <button type="button" data-filtro="tudo" class="filtro">Tudo</button>
         <button type="button" data-filtro="agua" class="filtro"><span data-icone="agua"></span> Água</button>
         <button type="button" data-filtro="luz" class="filtro"><span data-icone="luz"></span> Luz</button>
@@ -62,6 +71,16 @@
 
     <div id="estado" class="mb-4" aria-live="polite"></div>
     <main id="lista" class="space-y-6"></main>
+
+    <section id="mapa" class="space-y-3" aria-label="Mapa da água por bairro" hidden>
+      <p id="mapa-resumo" class="font-medium text-slate-800" aria-live="polite"></p>
+      <div id="mapa-area" class="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-100" style="height: 55vh; min-height: 320px; isolation: isolate; scroll-margin-top: 8.5rem;"></div>
+      <div id="mapa-legenda" class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600"></div>
+      <div id="mapa-afetados" class="flex flex-wrap gap-2"></div>
+      <p class="text-xs text-slate-500">O mapa mostra só a água. A CEEE não informa o bairro dos desligamentos de luz: veja a luz na lista.</p>
+      <p id="mapa-fora" class="text-xs text-slate-500" hidden></p>
+      <div id="mapa-bairro" class="space-y-3 pt-2" style="scroll-margin-top: 8.5rem;"></div>
+    </section>
 
     <footer class="mt-12 border-t border-slate-200 pt-6 text-sm text-slate-500">
       <p>App não oficial. Os dados vêm dos sites do DMAE e da CEEE Equatorial e podem mudar sem aviso. Confira sempre nas fontes oficiais:</p>
@@ -84,6 +103,10 @@
     import { BAIRROS } from '/lib/bairros.js';
     import { firebaseConfig, FIREBASE_VERSAO } from '/web/firebase-config.js';
     import { ehIOS, descricaoAparelho, base64UrlParaBytes, idDaInscricao, situacaoDosAvisos } from '/web/aparelho.js';
+    import {
+      NIVEIS, LEGENDA, situacaoDosBairros, contarNiveis, resumoDoMapa, linhaDoEventoNoBairro, buscarBairro,
+      classeDoBairro, lugaresPorBairro, nomeDoBairro as nomeNoMapa,
+    } from '/web/mapa.js';
 
     // ---------- Ícones (desenhos do Lucide, ISC) ----------
     const SVG = (corpo, classe = 'icone') =>
@@ -103,6 +126,8 @@
       lixo: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
       mais: '<path d="M5 12h14"/><path d="M12 5v14"/>',
       sino: '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>',
+      lista: '<path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/>',
+      mapa: '<path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/>',
     };
     const icone = (nome, classe) => SVG(ICONES[nome], classe);
     // O span fica (com as classes de posição) e recebe o desenho dentro.
@@ -146,10 +171,14 @@
       // Avisos no aparelho (passo 5)
       avisos: { situacao: null, ocupado: false },
       abrirAoCarregar: params.get('abrir'), // vindo de um aviso: abre esse desligamento
+      // Mapa da água (passo 6)
+      vista: params.get('v') === 'mapa' ? 'mapa' : 'lista',
+      bairro: null, // chave do bairro escolhido no mapa
     };
     const cacheBusca = new Map();
     const $ = (id) => document.getElementById(id);
     $('busca').value = estado.busca;
+    if (estado.vista === 'mapa') estado.bairro = buscarBairro(estado.busca);
 
     const FONTE_OFICIAL = {
       agua: { texto: 'Ver no site do DMAE', url: 'https://prefeitura.poa.br/dmae/interrupcoes-no-abastecimento-de-agua' },
@@ -237,7 +266,17 @@
           ativo ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
         }`;
       });
-      $('dica-luz').hidden = !(estado.busca.trim() && estado.filtro !== 'agua');
+      const noMapa = estado.vista === 'mapa';
+      $('dica-luz').hidden = noMapa || !(estado.busca.trim() && estado.filtro !== 'agua');
+      $('filtros').hidden = noMapa;
+      $('busca').placeholder = noMapa ? 'Buscar bairro (ex.: Petrópolis)' : 'Buscar bairro ou rua (ex.: Petrópolis)';
+      document.querySelectorAll('[data-vista]').forEach((b) => {
+        const ativo = b.dataset.vista === estado.vista;
+        b.setAttribute('aria-pressed', String(ativo));
+        b.className = `vista inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold ${
+          ativo ? 'bg-slate-900 text-white' : 'text-slate-700 hover:bg-slate-100'
+        }`;
+      });
     }
 
     function selo(texto, cores) {
@@ -328,12 +367,10 @@
       }, cabeca, detalhes);
     }
 
-    function desenharLista(agora) {
-      const lista = $('lista');
+    // Erro ao carregar ou "Carregando…" (vale para a lista e o mapa). Devolve true se há dados para mostrar.
+    function desenharEstado() {
       const caixaEstado = $('estado');
-      lista.replaceChildren();
       caixaEstado.replaceChildren();
-
       if (estado.erro) {
         caixaEstado.append(
           el('div', { class: 'rounded-lg border border-red-300 bg-red-50 p-4 text-red-900', 'data-erro': '' },
@@ -343,10 +380,15 @@
           )
         );
       }
-      if (!estado.dados) {
-        if (!estado.erro) caixaEstado.append(el('p', { class: 'text-slate-500' }, 'Carregando…'));
-        return;
-      }
+      if (!estado.dados && !estado.erro) caixaEstado.append(el('p', { class: 'text-slate-500' }, 'Carregando…'));
+      return Boolean(estado.dados);
+    }
+
+    function desenharLista(agora) {
+      const lista = $('lista');
+      const caixaEstado = $('estado');
+      lista.replaceChildren();
+      if (!desenharEstado()) return;
 
       const dosLugares = estado.filtro === 'meus' ? eventosDosLugares(estado.lugares, estado.dados.desligamentos) : null;
       const eventos = estado.dados.desligamentos.filter(
@@ -519,6 +561,7 @@
     };
 
     function irParaDesligamento(id) {
+      estado.vista = 'lista';
       estado.filtro = 'tudo';
       estado.busca = '';
       $('busca').value = '';
@@ -897,14 +940,267 @@
             } }, 'Apagar'))));
     }
 
+    // ---------- Mapa da água: Leaflet + OpenStreetMap, carregados só quando a pessoa abre o mapa ----------
+    const LEAFLET = {
+      js: 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js',
+      jsHash: 'sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=',
+      css: 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css',
+      cssHash: 'sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=',
+    };
+    let mapa = null; // { L, mapa, camadas: Map chave → contorno, limites, ajustado, lugares, chaveLugares, balao, balaoChave }
+    let preparandoMapa = null;
+    let erroMapa = null;
+    let situacaoMapa = { bairros: new Map(), semMapa: [] };
+    const bolinha = (cor) => `display:inline-block;flex:none;width:10px;height:10px;border-radius:9999px;background:${cor}`;
+
+    // Arquivo de outro site com conferência de integridade (se o CDN mudar o arquivo, o navegador recusa).
+    function carregarDoCdn(tag, atributos) {
+      return new Promise((ok, falha) => {
+        const n = document.createElement(tag);
+        Object.assign(n, atributos, { crossOrigin: 'anonymous' });
+        n.onload = ok;
+        n.onerror = () => {
+          n.remove();
+          falha(new Error(`LEAFLET: não carregou ${atributos.src ?? atributos.href}`));
+        };
+        document.head.append(n);
+      });
+    }
+
+    async function prepararMapa() {
+      const [L, geo] = await Promise.all([
+        window.L
+          ? window.L
+          : Promise.all([
+              carregarDoCdn('link', { rel: 'stylesheet', href: LEAFLET.css, integrity: LEAFLET.cssHash }),
+              carregarDoCdn('script', { src: LEAFLET.js, integrity: LEAFLET.jsHash }),
+            ]).then(() => window.L),
+        fetch('/web/bairros-mapa.json').then((r) => {
+          if (!r.ok) throw new Error(`LIMITES_DOS_BAIRROS: erro ${r.status}`);
+          return r.json();
+        }),
+      ]);
+      if (!L) throw new Error('LEAFLET: carregou, mas não iniciou');
+      const area = $('mapa-area');
+      area.replaceChildren();
+      const m = L.map(area, { scrollWheelZoom: false, minZoom: 10, maxZoom: 18, zoomSnap: 0.5 });
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · Bairros: ObservaPOA',
+      }).addTo(m);
+      const camadas = new Map();
+      const comMouse = matchMedia('(hover: hover)').matches;
+      const contornos = L.geoJSON(geo, {
+        style: (f) => estiloBairro(f.properties.chave),
+        onEachFeature: (f, c) => {
+          const chave = f.properties.chave;
+          camadas.set(chave, c);
+          c.on('click', (e) => {
+            L.DomEvent.stopPropagation(e);
+            escolherBairro(chave, { ondeTocou: e.latlng });
+          });
+          if (comMouse) c.bindTooltip(f.properties.nome, { sticky: true, direction: 'top', opacity: 0.9 });
+        },
+      }).addTo(m);
+      const limites = contornos.getBounds();
+      m.setMaxBounds(limites.pad(0.3));
+      // A roda do mouse só dá zoom depois de clicar no mapa: assim ela continua rolando a página.
+      m.on('focus', () => m.scrollWheelZoom.enable());
+      m.on('blur', () => m.scrollWheelZoom.disable());
+      mapa = { L, mapa: m, camadas, limites, ajustado: false, lugares: L.layerGroup().addTo(m), chaveLugares: null, balao: null, balaoChave: null };
+    }
+
+    function iniciarMapa() {
+      if (mapa || preparandoMapa || erroMapa) return;
+      $('mapa-area').replaceChildren(el('p', { class: 'p-4 text-sm text-slate-500', 'data-mapa-carregando': '' }, 'Carregando o mapa…'));
+      preparandoMapa = prepararMapa()
+        .then(() => desenhar())
+        .catch((e) => {
+          erroMapa = e.message;
+          $('mapa-area').replaceChildren(
+            el('div', { class: 'p-4 text-sm text-red-900', 'data-mapa-erro': '' },
+              el('p', { class: 'font-semibold' }, 'Não foi possível carregar o mapa.'),
+              el('p', { class: 'mt-1' }, `(${erroMapa})`),
+              el('button', { type: 'button', class: 'mt-3 rounded-full border border-red-300 bg-white px-3 py-1 font-medium', onclick: () => {
+                erroMapa = null;
+                iniciarMapa();
+              } }, 'Tentar de novo')));
+        })
+        .finally(() => (preparandoMapa = null));
+    }
+
+    function estiloBairro(chave) {
+      const b = situacaoMapa.bairros.get(chave);
+      const escolhido = chave === estado.bairro;
+      const base = { className: `bairro ${classeDoBairro(chave)}`, color: escolhido ? '#0f172a' : '#64748b', weight: escolhido ? 3.5 : 1, opacity: 0.8, dashArray: null };
+      if (!b) return { ...base, fillColor: '#94a3b8', fillOpacity: escolhido ? 0.2 : 0.06 };
+      const cor = LEGENDA[b.nivel].cor;
+      return {
+        ...base,
+        color: escolhido ? '#0f172a' : cor,
+        weight: escolhido ? 3.5 : 2,
+        opacity: 1,
+        fillColor: cor,
+        fillOpacity: b.parcial ? 0.25 : 0.55,
+        dashArray: b.parcial && !escolhido ? '5 4' : null,
+      };
+    }
+
+    // Centro para o balão e os marcadores. Arquipélago (várias ilhas): o centro da maior.
+    function centroDe(c) {
+      const partes = c.getLatLngs();
+      if (!Array.isArray(partes[0]?.[0])) return c.getCenter();
+      let maior = null;
+      let area = -1;
+      for (const p of partes) {
+        const b = mapa.L.latLngBounds(p[0]);
+        const a = (b.getNorth() - b.getSouth()) * (b.getEast() - b.getWest());
+        if (a > area) [area, maior] = [a, b];
+      }
+      return maior.getCenter();
+    }
+
+    function conteudoDoBalao(chave) {
+      const b = situacaoMapa.bairros.get(chave);
+      const agora = new Date();
+      return el('div', { class: 'text-sm', 'data-balao': chave },
+        el('p', { class: 'font-semibold text-slate-900' }, nomeNoMapa(chave)),
+        b
+          ? el('ul', { class: 'mt-1 space-y-1' },
+              b.eventos.map((x) => el('li', { class: 'flex items-start gap-1.5' },
+                el('span', { style: `${bolinha(LEGENDA[x.nivel].cor)};margin-top:5px` }),
+                el('span', {}, linhaDoEventoNoBairro(x, agora)))))
+          : el('p', { class: 'mt-1 text-slate-600' }, 'Nenhum desligamento de água previsto.'),
+        b
+          ? el('button', { type: 'button', class: 'mt-2 font-medium text-sky-700 underline', onclick: () => $('mapa-bairro').scrollIntoView({ behavior: 'smooth', block: 'start' }) }, 'Ver detalhes abaixo')
+          : null);
+    }
+
+    function escolherBairro(chave, { ondeTocou = null, voar = false, mostrarMapa = false } = {}) {
+      estado.bairro = chave;
+      desenhar();
+      // Botão abaixo do mapa (no celular, o mapa pode estar fora da tela): traz o mapa de volta.
+      if (mostrarMapa) $('mapa-area').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      const c = mapa?.camadas.get(chave);
+      if (!c || !mapa.ajustado) return;
+      if (voar) mapa.mapa.fitBounds(c.getBounds(), { maxZoom: 13.5, padding: [24, 24] });
+      c.closeTooltip?.();
+      mapa.balaoChave = chave;
+      mapa.balao = mapa.L.popup({ maxWidth: 280, autoPanPadding: [16, 16] })
+        .setLatLng(ondeTocou ?? centroDe(c))
+        .setContent(conteudoDoBalao(chave))
+        .openOn(mapa.mapa);
+    }
+
+    function desenharLugaresNoMapa() {
+      const grupos = lugaresPorBairro(estado.usuario ? estado.lugares : []);
+      const assinatura = JSON.stringify([...grupos]);
+      if (assinatura === mapa.chaveLugares) return;
+      mapa.chaveLugares = assinatura;
+      mapa.lugares.clearLayers();
+      for (const [bairro, apelidos] of grupos) {
+        const c = mapa.camadas.get(bairro);
+        if (!c) continue;
+        const rotulo = el('span', {
+          class: 'inline-flex items-center gap-1 rounded-full bg-slate-900 px-2 py-0.5 text-xs font-semibold text-white shadow',
+          'data-lugar-mapa': bairro,
+          html: icone('casa', 'icone-sm'),
+        }, apelidos.join(', '));
+        mapa.L.marker(centroDe(c), {
+          icon: mapa.L.divIcon({ className: 'lugar-no-mapa', html: rotulo, iconSize: null }),
+          keyboard: false,
+          title: `Seu lugar: ${apelidos.join(', ')}`,
+        }).on('click', () => escolherBairro(bairro)).addTo(mapa.lugares);
+      }
+    }
+
+    function atualizarCamadas() {
+      const m = mapa.mapa;
+      m.invalidateSize({ pan: false });
+      if (!mapa.ajustado) {
+        const escolhido = mapa.camadas.get(estado.bairro);
+        if (escolhido) m.fitBounds(escolhido.getBounds(), { maxZoom: 13.5, padding: [24, 24] });
+        else m.fitBounds(mapa.limites, { padding: [8, 8] });
+        mapa.ajustado = true;
+      }
+      for (const [chave, c] of mapa.camadas) c.setStyle(estiloBairro(chave));
+      mapa.camadas.get(estado.bairro)?.bringToFront();
+      if (mapa.balao?.isOpen()) mapa.balao.setContent(conteudoDoBalao(mapa.balaoChave));
+      desenharLugaresNoMapa();
+    }
+
+    function desenharMapa(agora) {
+      const temDados = Boolean(estado.dados);
+      situacaoMapa = situacaoDosBairros(estado.dados?.desligamentos ?? [], agora);
+      $('mapa-resumo').textContent = temDados ? `Água: ${resumoDoMapa(situacaoMapa.bairros)}` : '';
+
+      const conta = contarNiveis(situacaoMapa.bairros);
+      $('mapa-legenda').replaceChildren(
+        ...NIVEIS.map((n) => el('span', { class: 'inline-flex items-center gap-1.5', 'data-legenda': n },
+          el('span', { style: bolinha(LEGENDA[n].cor).replace('9999px', '3px') }), `${LEGENDA[n].texto} (${conta[n]})`)),
+        el('span', { class: 'inline-flex items-center gap-1.5' },
+          el('span', { style: 'display:inline-block;width:10px;height:10px;border-radius:3px;border:2px dashed #64748b' }), 'Parte do bairro'));
+
+      // Os bairros afetados também em botões: dá para escolher sem caçar no mapa (e pelo teclado).
+      const afetados = [...situacaoMapa.bairros.values()].sort(
+        (a, b) => NIVEIS.indexOf(a.nivel) - NIVEIS.indexOf(b.nivel) || a.nome.localeCompare(b.nome, 'pt-BR'));
+      $('mapa-afetados').replaceChildren(...afetados.map((b) => {
+        const ativo = b.chave === estado.bairro;
+        return el('button', {
+          type: 'button',
+          'data-bairro': b.chave,
+          'aria-pressed': String(ativo),
+          class: `inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm ${ativo ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'}`,
+          onclick: () => escolherBairro(b.chave, { voar: true, mostrarMapa: true }),
+        }, el('span', { style: bolinha(LEGENDA[b.nivel].cor) }), b.nome + (b.parcial ? ' (parte)' : ''));
+      }));
+
+      // Vilas e áreas que o DMAE cita mas não são bairros oficiais: não dá para pintar; avisa.
+      const eventos = new Set(situacaoMapa.semMapa);
+      for (const b of situacaoMapa.bairros.values()) for (const x of b.eventos) eventos.add(x.ev);
+      const fora = [...new Set([...eventos].flatMap((ev) => ev.regioesSemBairro ?? []))];
+      $('mapa-fora').hidden = !fora.length;
+      $('mapa-fora').textContent = fora.length
+        ? `O DMAE também cita áreas que não são bairros oficiais e não aparecem pintadas: ${fora.slice(0, 6).join(', ')}${fora.length > 6 ? '…' : ''}. Veja na lista.`
+        : '';
+
+      const painel = $('mapa-bairro');
+      painel.replaceChildren();
+      const q = estado.busca.trim();
+      if (q.length >= 3 && !buscarBairro(q)) {
+        painel.append(el('p', { class: 'text-sm text-slate-600', 'data-busca-sem-bairro': '' }, `Nenhum bairro encontrado para “${q}”.`));
+      }
+      if (estado.bairro) {
+        const b = situacaoMapa.bairros.get(estado.bairro);
+        painel.append(el('h2', { class: 'text-lg font-bold', 'data-bairro-escolhido': estado.bairro }, nomeNoMapa(estado.bairro)));
+        if (b) painel.append(...b.eventos.map((x) => cartao(x.ev, agora)));
+        else if (temDados) painel.append(el('p', { class: 'rounded-lg border border-slate-200 bg-white p-4 text-slate-600', 'data-vazio': '' }, 'Nenhum desligamento de água previsto neste bairro.'));
+      } else if (temDados) {
+        painel.append(el('p', { class: 'text-sm text-slate-500' }, 'Toque num bairro do mapa, ou num nome acima, para ver os desligamentos de água dele.'));
+      }
+
+      if (mapa) atualizarCamadas();
+      else iniciarMapa();
+    }
+
     function desenhar() {
       const agora = new Date();
+      const noMapa = estado.vista === 'mapa';
       desenharConta();
       desenharCabecalho(agora);
       desenharLugares(agora);
       desenharFontes(agora);
       desenharFiltros();
-      desenharLista(agora);
+      $('lista').hidden = noMapa;
+      $('mapa').hidden = !noMapa;
+      if (noMapa) {
+        $('lista').replaceChildren(); // os cartões do bairro ficam no painel do mapa (sem ids repetidos)
+        desenharEstado();
+        desenharMapa(agora);
+      } else {
+        $('mapa-bairro').replaceChildren();
+        desenharLista(agora);
+      }
     }
 
     // ---------- Eventos ----------
@@ -912,6 +1208,7 @@
       const p = new URLSearchParams();
       if (estado.busca.trim()) p.set('q', estado.busca.trim());
       if (estado.filtro !== 'tudo') p.set('f', estado.filtro);
+      if (estado.vista === 'mapa') p.set('v', 'mapa');
       const s = p.toString();
       history.replaceState(null, '', s ? `?${s}` : location.pathname);
     }
@@ -920,11 +1217,24 @@
     $('busca').addEventListener('input', (e) => {
       estado.busca = e.target.value;
       clearTimeout(espera);
+      const noMapa = estado.vista === 'mapa';
       espera = setTimeout(() => {
         guardarNaUrl();
-        desenhar();
-      }, 120);
+        // No mapa, a busca escolhe o bairro e leva o mapa até ele.
+        const chave = noMapa ? buscarBairro(estado.busca) : null;
+        if (chave && chave !== estado.bairro) escolherBairro(chave, { voar: true });
+        else desenhar();
+      }, noMapa ? 350 : 120);
     });
+    document.querySelectorAll('[data-vista]').forEach((b) =>
+      b.addEventListener('click', () => {
+        if (estado.vista === b.dataset.vista) return;
+        estado.vista = b.dataset.vista;
+        if (estado.vista === 'mapa' && !estado.bairro) estado.bairro = buscarBairro(estado.busca);
+        guardarNaUrl();
+        desenhar();
+      })
+    );
     document.querySelectorAll('[data-filtro]').forEach((b) =>
       b.addEventListener('click', () => {
         estado.filtro = b.dataset.filtro;
