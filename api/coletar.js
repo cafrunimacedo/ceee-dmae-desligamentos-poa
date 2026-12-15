@@ -1,4 +1,4 @@
-// Coleta as fontes, grava o retrato e manda os avisos. Chamada pelo GitHub Actions a cada 30 min.
+// Coleta as fontes, grava o retrato e manda os avisos. Chamada pelo GitHub Actions a cada hora.
 // Pública, mas limitada: no máximo uma coleta a cada 10 min e uma rodada de avisos a cada 5 min.
 
 import { coletar } from '../lib/coleta.js';

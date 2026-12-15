@@ -76,6 +76,16 @@ test('véspera às 20h: lembrete se o novo já foi; se o novo é agora, vale pel
   assert.deepEqual(primeiraVez[0].tambem, [chaveDoAviso('u1', luz.id, 'vespera')]);
 });
 
+test('véspera que só sai de manhã (rodada da noite não aconteceu) diz "Hoje"', () => {
+  const enviados = new Map([enviado('u1', luz, 'novo'), enviado('u1', saoJoao, 'novo')]);
+  const madrugada = decidir({ enviados, agora: em('2026-12-16T04:00:00Z') }); // 16/12 1h: silêncio
+  assert.deepEqual(madrugada, []);
+  const manha = decidir({ enviados, agora: em('2026-12-16T10:10:00Z') }); // 16/12 7h10, a luz é às 9h
+  assert.deepEqual(resumo(manha), ['vespera:luz']);
+  assert.equal(manha[0].titulo, 'Hoje: Casa sem luz');
+  assert.equal(manha[0].corpo, '9h – 13h · seu número está na lista');
+});
+
 test('saiu da lista: avisa uma vez, só com fonte confiável e se ainda ia começar', () => {
   const semLuz = { ...retrato, desligamentos: evs.filter((e) => e.servico !== 'luz') };
   const enviados = new Map([enviado('u1', luz, 'novo', { apelidos: ['Casa'] }), enviado('u1', saoJoao, 'novo')]);

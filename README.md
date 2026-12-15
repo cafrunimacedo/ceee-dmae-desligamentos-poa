@@ -35,14 +35,14 @@ Login com Google (popup, Firebase 11.6.1 pelo CDN). Configuração pública em `
 
 - **Aparelho:** `manifest.json` + `icones/` (PWA; no iPhone só com o app na Tela de Início), `sw.js` (mostra o aviso e abre `/?abrir=<id>`), botão "Ligar avisos neste aparelho" (grava `users/{uid}/push/{sha256(endpoint)}`), "Mandar aviso de teste", "Desligar". Sair da conta desliga os avisos do aparelho.
 - **Servidor:** `/api/coletar` roda os avisos depois da coleta (no máximo 1 rodada a cada 5 min). `lib/avisos.js` decide; `lib/push.js` registra em `avisos/{uid}_{evento}_{tipo}` (nunca repete) e manda com `web-push`. Inscrição vencida (404/410) é apagada.
-- **Tipos:** `novo` (atinge um lugar; emergência em andamento), `vespera` (20h do dia anterior), `removido` (saiu da lista antes de começar; só com a fonte respondendo bem). Silêncio das 22h às 7h, menos o urgente (agora ou em até 3 h). Vários lugares da mesma pessoa no mesmo desligamento = um aviso.
+- **Tipos:** `novo` (atinge um lugar; emergência em andamento), `vespera` (na primeira rodada depois das 20h do dia anterior; se cair no silêncio, sai às 7h como "Hoje"), `removido` (saiu da lista antes de começar; só com a fonte respondendo bem). Silêncio das 22h às 7h, menos o urgente (agora ou em até 3 h). Vários lugares da mesma pessoa no mesmo desligamento = um aviso.
 - **Chaves VAPID:** criadas pelo próprio servidor na primeira vez e guardadas em `controle/vapid` (nada para colar na Vercel). `/api/push-chave` devolve a pública.
 - `/api/push-teste` (POST, token do Firebase): manda um teste para os aparelhos da pessoa.
 
 ## Endpoints
 
 - `GET /api/desligamentos`: lista pública (cache de 2 min na CDN). Se o retrato tem mais de 15 min, tenta coletar antes.
-- `GET /api/coletar`: coleta e grava. Chamado pelo GitHub Actions a cada 30 min (`.github/workflows/coletar.yml`). No máximo uma coleta a cada 10 min; as outras chamadas respondem `RECENTE` ou `EM_ANDAMENTO`.
+- `GET /api/coletar`: coleta e grava. Chamado pelo GitHub Actions a cada hora (`.github/workflows/coletar.yml`; o GitHub às vezes pula uma rodada). No máximo uma coleta a cada 10 min; as outras chamadas respondem `RECENTE` ou `EM_ANDAMENTO`.
 - `GET /api/teste-fontes`: diagnóstico do passo 1 (lê as três fontes e diz se estão em dia).
 
 ## Dados (Firestore)

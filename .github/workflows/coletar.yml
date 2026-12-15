@@ -1,10 +1,11 @@
 name: Coletar desligamentos
 
-# A cada 30 min (minutos 7 e 37, longe da hora cheia, quando o GitHub atrasa mais).
+# A cada hora, no minuto 7 (longe da hora cheia, quando o GitHub atrasa mais).
+# Decidido em 15/12/2026: emergências não precisam de pressa; 1 a 2 horas basta (o GitHub às vezes pula uma rodada).
 # Também dá para rodar na mão: aba Actions → Coletar desligamentos → Run workflow.
 on:
   schedule:
-    - cron: '7,37 * * * *'
+    - cron: '7 * * * *'
   workflow_dispatch:
 
 permissions: {}
