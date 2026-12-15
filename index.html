@@ -19,8 +19,13 @@
   <div class="mx-auto max-w-2xl px-4 pb-16 pt-6 sm:pt-10">
 
     <header class="mb-5">
-      <h1 class="text-2xl font-bold tracking-tight sm:text-3xl">Desligamentos em Porto Alegre</h1>
-      <p class="mt-1 text-slate-600">Luz (CEEE Equatorial) e água (DMAE), num só lugar.</p>
+      <div class="flex items-start justify-between gap-3">
+        <div class="min-w-0">
+          <h1 class="text-2xl font-bold tracking-tight sm:text-3xl">Desligamentos em Porto Alegre</h1>
+          <p class="mt-1 text-slate-600">Luz (CEEE Equatorial) e água (DMAE), num só lugar.</p>
+        </div>
+        <div id="conta" class="shrink-0 pt-1 text-sm"></div>
+      </div>
       <div class="mt-3 flex items-center gap-3 text-sm text-slate-500">
         <span id="atualizado" aria-live="polite">Carregando…</span>
         <button id="atualizar" type="button" class="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1 font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50">
@@ -28,6 +33,8 @@
         </button>
       </div>
     </header>
+
+    <section id="meus-lugares" class="mb-5" aria-label="Seus lugares"></section>
 
     <section id="fontes" class="mb-5 space-y-2" aria-label="Situação das fontes"></section>
 
@@ -43,6 +50,7 @@
         <button type="button" data-filtro="tudo" class="filtro">Tudo</button>
         <button type="button" data-filtro="agua" class="filtro"><span data-icone="agua"></span> Água</button>
         <button type="button" data-filtro="luz" class="filtro"><span data-icone="luz"></span> Luz</button>
+        <button type="button" data-filtro="meus" class="filtro" hidden><span data-icone="casa"></span> Seus lugares</button>
       </div>
       <p id="dica-luz" class="mt-2 text-xs text-slate-500" hidden>Para luz, busque pelo nome da rua: a CEEE não informa o bairro.</p>
     </div>
@@ -59,11 +67,17 @@
     </footer>
   </div>
 
+  <div id="modal" class="fixed inset-0 z-30 flex items-end justify-center bg-slate-900/50 p-0 sm:items-center sm:p-4" hidden></div>
+  <div id="toasts" class="pointer-events-none fixed inset-x-0 bottom-4 z-40 flex flex-col items-center gap-2 px-4" aria-live="assertive"></div>
+
   <script type="module">
     import {
       agruparPorDia, faixaDeHorario, tituloDoEvento, resumoDoEvento, casaBusca, enderecosQueCasam,
       situacaoDasFontes, acontecendoAgora, previsaoVencida, hora, diaEmPoa, enderecoBonito,
     } from '/web/logica.js';
+    import { validarLugar, situacaoDoLugar, eventosDosLugares, nomeDoBairro, MAX_LUGARES } from '/web/lugares.js';
+    import { BAIRROS } from '/lib/bairros.js';
+    import { firebaseConfig, FIREBASE_VERSAO } from '/web/firebase-config.js';
 
     // ---------- Ícones (desenhos do Lucide, ISC) ----------
     const SVG = (corpo, classe = 'icone') =>
@@ -78,6 +92,10 @@
       relogio: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
       seta: '<path d="m6 9 6 6 6-6"/>',
       externo: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+      casa: '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+      lapis: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>',
+      lixo: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
+      mais: '<path d="M5 12h14"/><path d="M12 5v14"/>',
     };
     const icone = (nome, classe) => SVG(ICONES[nome], classe);
     // O span fica (com as classes de posição) e recebe o desenho dentro.
@@ -110,8 +128,14 @@
       erro: null,
       carregando: false,
       busca: params.get('q') ?? '',
-      filtro: ['agua', 'luz'].includes(params.get('f')) ? params.get('f') : 'tudo',
+      filtro: ['agua', 'luz', 'meus'].includes(params.get('f')) ? params.get('f') : 'tudo',
       abertos: new Set(),
+      // Login e lugares (passo 4)
+      loginDisponivel: Boolean(firebaseConfig?.apiKey),
+      usuario: undefined, // undefined = ainda não sabemos; null = sem login
+      lugares: [],
+      lugaresCarregados: false,
+      lugaresErro: null,
     };
     const cacheBusca = new Map();
     const $ = (id) => document.getElementById(id);
@@ -189,6 +213,12 @@
     }
 
     function desenharFiltros() {
+      const temLugares = Boolean(estado.usuario && estado.lugares.length);
+      document.querySelector('[data-filtro="meus"]').hidden = !temLugares;
+      // Filtro "Seus lugares" sem lugares (saiu da conta, apagou todos): volta para "Tudo", depois do login ser checado.
+      if (estado.filtro === 'meus' && !temLugares && estado.usuario !== undefined && (estado.usuario === null || estado.lugaresCarregados)) {
+        estado.filtro = 'tudo';
+      }
       document.querySelectorAll('[data-filtro]').forEach((b) => {
         const ativo = b.dataset.filtro === estado.filtro;
         b.setAttribute('aria-pressed', String(ativo));
@@ -307,15 +337,20 @@
         return;
       }
 
+      const dosLugares = estado.filtro === 'meus' ? eventosDosLugares(estado.lugares, estado.dados.desligamentos) : null;
       const eventos = estado.dados.desligamentos.filter(
-        (ev) => (estado.filtro === 'tudo' || ev.servico === estado.filtro) && casaBusca(ev, estado.busca, cacheBusca)
+        (ev) =>
+          (estado.filtro === 'tudo' || ev.servico === estado.filtro || (dosLugares && dosLugares.has(ev.id))) &&
+          casaBusca(ev, estado.busca, cacheBusca)
       );
 
       if (!eventos.length) {
         const q = estado.busca.trim();
         const texto = q
           ? `Nada encontrado para “${q}”.`
-          : estado.filtro === 'luz'
+          : estado.filtro === 'meus'
+            ? 'Nenhum desligamento previsto para os seus lugares.'
+            : estado.filtro === 'luz'
             ? 'Nenhum desligamento de luz previsto.'
             : estado.filtro === 'agua'
               ? 'Nenhum desligamento de água previsto.'
@@ -334,9 +369,351 @@
       }
     }
 
+    // ---------- Avisos rápidos (toasts): erro fica 5 s, mais se for longo (até 12 s) ----------
+    function avisar(tipo, texto) {
+      const cores = tipo === 'erro' ? 'bg-red-700 text-white' : 'bg-slate-900 text-white';
+      const t = el('div', { class: `pointer-events-auto max-w-md rounded-lg px-4 py-2 text-sm shadow-lg ${cores}`, role: tipo === 'erro' ? 'alert' : 'status', 'data-toast': tipo }, texto);
+      $('toasts').append(t);
+      const ms = tipo === 'erro' ? Math.min(12000, Math.max(5000, texto.length * 60)) : 3000;
+      setTimeout(() => t.remove(), ms);
+    }
+    const motivo = (e) => `(erro ${e?.code ?? 'desconhecido'}: ${e?.message ?? e})`;
+
+    // ---------- Firebase (login e lugares) ----------
+    let fb = null; // { auth, db, fns }
+    let pararLugares = null;
+
+    async function iniciarFirebase() {
+      if (!estado.loginDisponivel) {
+        estado.usuario = null;
+        desenhar();
+        return;
+      }
+      try {
+        const base = `https://www.gstatic.com/firebasejs/${FIREBASE_VERSAO}`;
+        const [appMod, authMod, fsMod] = await Promise.all([
+          import(`${base}/firebase-app.js`),
+          import(`${base}/firebase-auth.js`),
+          import(`${base}/firebase-firestore.js`),
+        ]);
+        const app = appMod.initializeApp(firebaseConfig);
+        fb = { auth: authMod.getAuth(app), db: fsMod.getFirestore(app), a: authMod, f: fsMod };
+        authMod.onAuthStateChanged(fb.auth, (u) => {
+          estado.usuario = u ? { uid: u.uid, nome: u.displayName || u.email || 'Você', email: u.email } : null;
+          ouvirLugares();
+          desenhar();
+        });
+      } catch (e) {
+        estado.loginDisponivel = false;
+        estado.usuario = null;
+        avisar('erro', `Não foi possível carregar o login ${motivo(e)}`);
+        desenhar();
+      }
+    }
+
+    function ouvirLugares() {
+      pararLugares?.();
+      pararLugares = null;
+      estado.lugares = [];
+      estado.lugaresCarregados = false;
+      estado.lugaresErro = null;
+      if (!estado.usuario) return;
+      const { f, db } = fb;
+      const col = f.collection(db, 'users', estado.usuario.uid, 'lugares');
+      pararLugares = f.onSnapshot(
+        col,
+        (snap) => {
+          const ms = (t) => (t && typeof t.toMillis === 'function' ? t.toMillis() : Date.now());
+          estado.lugares = snap.docs
+            .map((d) => ({ id: d.id, ...d.data() }))
+            .sort((a, b) => ms(a.criadoEm) - ms(b.criadoEm));
+          estado.lugaresCarregados = true;
+          estado.lugaresErro = null;
+          desenhar();
+        },
+        (e) => {
+          estado.lugaresErro = motivo(e);
+          estado.lugaresCarregados = true;
+          desenhar();
+        }
+      );
+    }
+
+    async function entrar() {
+      try {
+        await fb.a.signInWithPopup(fb.auth, new fb.a.GoogleAuthProvider());
+      } catch (e) {
+        if (e?.code === 'auth/popup-closed-by-user' || e?.code === 'auth/cancelled-popup-request') return;
+        const dica = e?.code === 'auth/unauthorized-domain'
+          ? ' Este endereço ainda não está autorizado no Firebase (Authentication → Settings → Authorized domains).'
+          : e?.code === 'auth/popup-blocked'
+            ? ' O navegador bloqueou a janela de login; permita pop-ups para este site.'
+            : '';
+        avisar('erro', `Não foi possível entrar ${motivo(e)}.${dica}`);
+      }
+    }
+
+    async function sair() {
+      try {
+        await fb.a.signOut(fb.auth);
+        avisar('ok', 'Você saiu da conta.');
+      } catch (e) {
+        avisar('erro', `Não foi possível sair ${motivo(e)}`);
+      }
+    }
+
+    async function salvarLugar(id, dados) {
+      const { f, db } = fb;
+      const agora = f.serverTimestamp();
+      const col = f.collection(db, 'users', estado.usuario.uid, 'lugares');
+      if (id) await f.updateDoc(f.doc(col, id), { ...dados, atualizadoEm: agora });
+      else await f.addDoc(col, { ...dados, criadoEm: agora, atualizadoEm: agora });
+    }
+
+    async function apagarLugar(lugar) {
+      const { f, db } = fb;
+      try {
+        await f.deleteDoc(f.doc(db, 'users', estado.usuario.uid, 'lugares', lugar.id));
+        avisar('ok', `“${lugar.apelido}” apagado.`);
+      } catch (e) {
+        avisar('erro', `Não foi possível apagar ${motivo(e)}`);
+      }
+    }
+
+    // ---------- Conta (canto de cima) ----------
+    function desenharConta() {
+      const caixa = $('conta');
+      caixa.replaceChildren();
+      if (!estado.loginDisponivel || estado.usuario === undefined) return;
+      if (!estado.usuario) {
+        caixa.append(el('button', { type: 'button', class: 'rounded-full border border-slate-300 bg-white px-3 py-1 font-medium text-slate-700 hover:bg-slate-100', onclick: entrar, 'data-entrar': '' }, 'Entrar'));
+        return;
+      }
+      caixa.append(
+        el('div', { class: 'flex flex-col items-end gap-1' },
+          el('span', { class: 'max-w-[9rem] truncate text-slate-600', title: estado.usuario.email ?? '' }, estado.usuario.nome),
+          el('button', { type: 'button', class: 'text-slate-500 underline', onclick: sair, 'data-sair': '' }, 'Sair'))
+      );
+    }
+
+    // ---------- Seus lugares ----------
+    const COR_ESTADO = {
+      agora: 'text-red-700',
+      previsto: 'text-amber-800',
+      normal: 'text-emerald-700',
+      'sem-dados': 'text-slate-500',
+    };
+
+    function irParaDesligamento(id) {
+      estado.filtro = 'tudo';
+      estado.busca = '';
+      $('busca').value = '';
+      estado.abertos.add(id);
+      guardarNaUrl();
+      desenhar();
+      document.querySelector(`article[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function linhaSituacao(servico, s) {
+      if (!s) return null;
+      const conteudo = [
+        el('span', { class: 'mt-0.5', html: icone(servico === 'luz' ? 'luz' : 'agua', 'icone-sm') }),
+        el('span', { class: 'text-left' }, s.texto),
+      ];
+      const classe = `flex items-start gap-2 text-sm ${COR_ESTADO[s.estado]}`;
+      return s.eventoId
+        ? el('button', { type: 'button', class: `${classe} underline decoration-dotted underline-offset-2`, 'data-situacao': servico, 'data-estado': s.estado, onclick: () => irParaDesligamento(s.eventoId) }, conteudo)
+        : el('div', { class: classe, 'data-situacao': servico, 'data-estado': s.estado }, conteudo);
+    }
+
+    function desenharLugares(agora) {
+      const caixa = $('meus-lugares');
+      caixa.replaceChildren();
+      if (!estado.loginDisponivel || estado.usuario === undefined) return;
+
+      if (!estado.usuario) {
+        caixa.append(
+          el('div', { class: 'rounded-xl border border-sky-200 bg-sky-50 p-4', 'data-convite': '' },
+            el('p', { class: 'font-semibold text-sky-950' }, 'Seus lugares'),
+            el('p', { class: 'mt-1 text-sm text-sky-900' }, 'Salve sua casa, o trabalho ou a casa de alguém da família e veja aqui se eles vão ficar sem luz ou água.'),
+            el('button', { type: 'button', class: 'mt-3 rounded-full bg-sky-700 px-4 py-1.5 text-sm font-semibold text-white hover:bg-sky-800', onclick: entrar }, 'Entrar com Google'))
+        );
+        return;
+      }
+
+      const cabecalho = el('div', { class: 'mb-2 flex items-center justify-between' },
+        el('h2', { class: 'text-sm font-bold uppercase tracking-wide text-slate-500' }, 'Seus lugares'),
+        estado.lugares.length < MAX_LUGARES && estado.lugaresCarregados && !estado.lugaresErro
+          ? el('button', { type: 'button', class: 'inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1 text-sm font-medium text-slate-700 hover:bg-slate-100', onclick: () => abrirFormulario(null), 'data-adicionar': '' },
+              el('span', { html: icone('mais', 'icone-sm') }), 'Adicionar')
+          : null
+      );
+      caixa.append(cabecalho);
+
+      if (estado.lugaresErro) {
+        caixa.append(el('p', { class: 'rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900', 'data-erro-lugares': '' }, `Não foi possível carregar seus lugares ${estado.lugaresErro}`));
+        return;
+      }
+      if (!estado.lugaresCarregados) {
+        caixa.append(el('p', { class: 'text-sm text-slate-500' }, 'Carregando seus lugares…'));
+        return;
+      }
+      if (!estado.lugares.length) {
+        caixa.append(
+          el('div', { class: 'rounded-xl border border-dashed border-slate-300 bg-white p-4 text-sm text-slate-600', 'data-sem-lugares': '' },
+            'Adicione sua casa, o trabalho ou outro endereço para ver se eles vão ficar sem luz ou água.')
+        );
+        return;
+      }
+
+      const lista = el('div', { class: 'space-y-2' });
+      for (const l of estado.lugares) {
+        const s = situacaoDoLugar(l, estado.dados, agora);
+        const urgente = s.luz?.estado === 'agora' || s.agua?.estado === 'agora';
+        const endereco = `${l.rua}${l.numero != null ? `, ${l.numero}` : ''}`;
+        lista.append(
+          el('article', { class: `rounded-xl border bg-white p-3 shadow-sm ${urgente ? 'border-red-300' : 'border-slate-200'}`, 'data-lugar': l.id },
+            el('div', { class: 'flex items-start justify-between gap-2' },
+              el('div', { class: 'min-w-0' },
+                el('p', { class: 'font-semibold', 'data-apelido': '' }, l.apelido),
+                el('p', { class: 'truncate text-xs text-slate-500' }, `${nomeDoBairro(l.bairroChave)} · ${endereco}`)),
+              el('div', { class: 'flex shrink-0 gap-1' },
+                el('button', { type: 'button', class: 'rounded-full p-1.5 text-slate-500 hover:bg-slate-100', 'aria-label': `Editar ${l.apelido}`, html: icone('lapis', 'icone-sm'), onclick: () => abrirFormulario(l), 'data-editar': '' }),
+                el('button', { type: 'button', class: 'rounded-full p-1.5 text-slate-500 hover:bg-slate-100', 'aria-label': `Apagar ${l.apelido}`, html: icone('lixo', 'icone-sm'), onclick: () => confirmarApagar(l), 'data-apagar': '' }))),
+            estado.dados
+              ? el('div', { class: 'mt-2 space-y-1' }, linhaSituacao('luz', s.luz), linhaSituacao('agua', s.agua))
+              : el('p', { class: 'mt-2 text-sm text-slate-500' }, 'Carregando desligamentos…'))
+        );
+      }
+      caixa.append(lista);
+    }
+
+    // ---------- Janela (formulário e confirmação) ----------
+    let antesDaJanela = null;
+
+    function fecharJanela() {
+      $('modal').hidden = true;
+      $('modal').replaceChildren();
+      document.body.style.overflow = '';
+      antesDaJanela?.focus?.();
+    }
+
+    function abrirJanela(titulo, corpo) {
+      antesDaJanela = document.activeElement;
+      const caixa = el('div', {
+        class: 'max-h-[92vh] w-full max-w-md overflow-auto rounded-t-2xl bg-white p-5 shadow-xl sm:rounded-2xl',
+        role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'janela-titulo',
+        onclick: (e) => e.stopPropagation(),
+      }, el('h2', { id: 'janela-titulo', class: 'mb-4 text-lg font-bold' }, titulo), corpo);
+      const fundo = $('modal');
+      fundo.replaceChildren(caixa);
+      fundo.hidden = false;
+      fundo.onclick = fecharJanela;
+      document.body.style.overflow = 'hidden';
+      caixa.querySelector('input, select, button')?.focus();
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !$('modal').hidden) fecharJanela();
+    });
+
+    const BAIRROS_ORDENADOS = [...BAIRROS].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+
+    function abrirFormulario(lugar) {
+      const campo = (rotulo, entrada, nome, dica) =>
+        el('div', {},
+          el('label', { for: `f-${nome}`, class: 'block text-sm font-medium text-slate-700' }, rotulo),
+          entrada,
+          dica ? el('p', { class: 'mt-1 text-xs text-slate-500' }, dica) : null,
+          el('p', { class: 'mt-1 text-xs text-red-700', 'data-erro-campo': nome, hidden: true }));
+      const estiloEntrada = 'mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-base outline-none focus:border-slate-500 focus:ring-2 focus:ring-slate-200';
+
+      const apelido = el('input', { id: 'f-apelido', name: 'apelido', class: estiloEntrada, maxlength: 40, placeholder: 'Casa', autocomplete: 'off' });
+      const rua = el('input', { id: 'f-rua', name: 'rua', class: estiloEntrada, maxlength: 120, placeholder: 'Av. Protásio Alves', autocomplete: 'address-line1' });
+      const numero = el('input', { id: 'f-numero', name: 'numero', class: estiloEntrada, inputmode: 'numeric', maxlength: 6, placeholder: '120', autocomplete: 'off' });
+      const bairro = el('select', { id: 'f-bairroChave', name: 'bairroChave', class: estiloEntrada },
+        el('option', { value: '' }, 'Escolha o bairro'),
+        BAIRROS_ORDENADOS.map((b) => el('option', { value: b.chave }, b.nome)));
+      const luz = el('input', { type: 'checkbox', name: 'luz', class: 'h-4 w-4' });
+      const agua = el('input', { type: 'checkbox', name: 'agua', class: 'h-4 w-4' });
+
+      apelido.value = lugar?.apelido ?? '';
+      rua.value = lugar?.rua ?? '';
+      numero.value = lugar?.numero ?? '';
+      bairro.value = lugar?.bairroChave ?? '';
+      luz.checked = lugar ? lugar.luz !== false : true;
+      agua.checked = lugar ? lugar.agua !== false : true;
+
+      const botaoSalvar = el('button', { type: 'submit', class: 'rounded-full bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50' }, 'Salvar');
+      const form = el('form', { class: 'space-y-4', novalidate: true },
+        campo('Nome do lugar', apelido, 'apelido'),
+        campo('Rua', rua, 'rua', 'Para a luz, a CEEE lista rua e número.'),
+        campo('Número', numero, 'numero'),
+        campo('Bairro', bairro, 'bairroChave', 'Para a água, o DMAE informa os bairros.'),
+        el('fieldset', {},
+          el('legend', { class: 'text-sm font-medium text-slate-700' }, 'Acompanhar'),
+          el('div', { class: 'mt-1 flex gap-4' },
+            el('label', { class: 'inline-flex items-center gap-2' }, luz, 'Luz'),
+            el('label', { class: 'inline-flex items-center gap-2' }, agua, 'Água')),
+          el('p', { class: 'mt-1 text-xs text-red-700', 'data-erro-campo': 'servicos', hidden: true })),
+        el('div', { class: 'flex justify-end gap-2 pt-2' },
+          el('button', { type: 'button', class: 'rounded-full border border-slate-300 px-4 py-2 text-sm font-medium', onclick: fecharJanela }, 'Cancelar'),
+          botaoSalvar));
+
+      form.addEventListener('input', (e) => {
+        const erro = form.querySelector(`[data-erro-campo="${e.target.name === 'luz' || e.target.name === 'agua' ? 'servicos' : e.target.name}"]`);
+        if (erro) erro.hidden = true;
+      });
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const r = validarLugar({ apelido: apelido.value, rua: rua.value, numero: numero.value, bairroChave: bairro.value, luz: luz.checked, agua: agua.checked });
+        form.querySelectorAll('[data-erro-campo]').forEach((p) => {
+          const msg = r.erros[p.dataset.erroCampo];
+          p.textContent = msg ?? '';
+          p.hidden = !msg;
+        });
+        if (!r.ok) {
+          const primeiro = ['apelido', 'rua', 'numero', 'bairroChave', 'servicos'].find((k) => r.erros[k]);
+          ({ apelido, rua, numero, bairroChave: bairro, servicos: luz })[primeiro]?.focus();
+          return;
+        }
+        if (!lugar && estado.lugares.length >= MAX_LUGARES) {
+          avisar('erro', `Você já tem ${MAX_LUGARES} lugares. Apague um para adicionar outro.`);
+          return;
+        }
+        botaoSalvar.disabled = true;
+        botaoSalvar.textContent = 'Salvando…';
+        try {
+          await salvarLugar(lugar?.id ?? null, r.dados);
+          fecharJanela();
+          avisar('ok', `“${r.dados.apelido}” salvo.`);
+        } catch (err) {
+          botaoSalvar.disabled = false;
+          botaoSalvar.textContent = 'Salvar';
+          avisar('erro', `Não foi possível salvar ${motivo(err)}`);
+        }
+      });
+
+      abrirJanela(lugar ? `Editar “${lugar.apelido}”` : 'Novo lugar', form);
+    }
+
+    function confirmarApagar(lugar) {
+      abrirJanela(`Apagar “${lugar.apelido}”?`,
+        el('div', {},
+          el('p', { class: 'text-sm text-slate-600' }, 'Ele sai da sua lista. Dá para adicionar de novo depois.'),
+          el('div', { class: 'mt-5 flex justify-end gap-2' },
+            el('button', { type: 'button', class: 'rounded-full border border-slate-300 px-4 py-2 text-sm font-medium', onclick: fecharJanela }, 'Cancelar'),
+            el('button', { type: 'button', class: 'rounded-full bg-red-700 px-4 py-2 text-sm font-semibold text-white', 'data-confirmar': '', onclick: async () => {
+              fecharJanela();
+              await apagarLugar(lugar);
+            } }, 'Apagar'))));
+    }
+
     function desenhar() {
       const agora = new Date();
+      desenharConta();
       desenharCabecalho(agora);
+      desenharLugares(agora);
       desenharFontes(agora);
       desenharFiltros();
       desenharLista(agora);
@@ -378,6 +755,7 @@
 
     desenhar();
     carregar();
+    iniciarFirebase();
   </script>
 </body>
 </html>

@@ -1,10 +1,32 @@
 rules_version = '2';
 
-// Passo 2: só o servidor (Vercel, com a conta de serviço) lê e escreve. A conta de serviço ignora estas regras.
-// Os navegadores leem os desligamentos por /api/desligamentos, nunca direto do Firestore.
-// No passo 4 (login), abrir users/{uid} só para o dono.
+// Fonte da verdade das regras. Colar no console do Firebase: Firestore Database → Rules → Publish.
+// O servidor (Vercel, conta de serviço) ignora estas regras. Os navegadores só podem mexer nos lugares da própria pessoa.
+// Os desligamentos (retratos/...) chegam aos navegadores por /api/desligamentos, nunca direto do Firestore.
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    function dono(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function lugarValido(d) {
+      return d.keys().hasOnly(['apelido', 'rua', 'numero', 'bairroChave', 'luz', 'agua', 'criadoEm', 'atualizadoEm'])
+        && d.keys().hasAll(['apelido', 'rua', 'numero', 'bairroChave', 'luz', 'agua', 'criadoEm', 'atualizadoEm'])
+        && d.apelido is string && d.apelido.size() >= 1 && d.apelido.size() <= 40
+        && d.rua is string && d.rua.size() >= 2 && d.rua.size() <= 120
+        && (d.numero == null || (d.numero is int && d.numero >= 0 && d.numero <= 99999))
+        && d.bairroChave is string && d.bairroChave.size() >= 2 && d.bairroChave.size() <= 40
+        && d.luz is bool && d.agua is bool
+        && d.atualizadoEm == request.time;
+    }
+
+    match /users/{uid}/lugares/{lugarId} {
+      allow read, delete: if dono(uid);
+      allow create: if dono(uid) && lugarValido(request.resource.data) && request.resource.data.criadoEm == request.time;
+      allow update: if dono(uid) && lugarValido(request.resource.data) && request.resource.data.criadoEm == resource.data.criadoEm;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }
