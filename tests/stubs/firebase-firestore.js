@@ -53,8 +53,24 @@ function lugarValido(d, agoraTs) {
     && typeof d.luz === 'boolean' && typeof d.agua === 'boolean'
     && d.atualizadoEm === agoraTs;
 }
+function inscricaoValida(d, agoraTs) {
+  const campos = ['endpoint', 'p256dh', 'auth', 'aparelho', 'criadoEm'];
+  const chaves = Object.keys(d);
+  return chaves.length === campos.length && campos.every((k) => chaves.includes(k))
+    && typeof d.endpoint === 'string' && d.endpoint.length <= 1000 && /^https:\/\/.+/.test(d.endpoint)
+    && typeof d.p256dh === 'string' && d.p256dh.length >= 10 && d.p256dh.length <= 200
+    && typeof d.auth === 'string' && d.auth.length >= 8 && d.auth.length <= 100
+    && typeof d.aparelho === 'string' && d.aparelho.length <= 80
+    && d.criadoEm === agoraTs;
+}
 function permitido(op, caminho, existente, novo, agoraTs) {
   if (S.negarTudo) return false;
+  const push = /^users\/([^/]+)\/push(?:\/([^/]+))?$/.exec(caminho);
+  if (push) {
+    if (!uidLogado() || uidLogado() !== push[1]) return false;
+    if (op === 'ler' || op === 'apagar') return true;
+    return inscricaoValida(novo, agoraTs);
+  }
   const l = lugarDoCaminho(caminho);
   if (!l || !uidLogado() || uidLogado() !== l.uid) return false;
   if (op === 'ler' || op === 'apagar') return true;
@@ -88,6 +104,15 @@ export async function updateDoc(ref, dados) {
   const ts = new Timestamp(Date.now());
   const novo = { ...existente, ...aplicarTempo(dados, ts) };
   if (!permitido('atualizar', ref.path, existente, novo, ts)) throw negado();
+  S.docs[ref.path] = novo;
+  avisarOuvintes();
+}
+export async function setDoc(ref, dados) {
+  await espera();
+  const existente = S.docs[ref.path];
+  const ts = new Timestamp(Date.now());
+  const novo = aplicarTempo(dados, ts);
+  if (!permitido(existente ? 'atualizar' : 'criar', ref.path, existente, novo, ts)) throw negado();
   S.docs[ref.path] = novo;
   avisarOuvintes();
 }

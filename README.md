@@ -27,6 +27,18 @@ Quando a Equatorial publica uma versão nova do app da Agência Virtual, a colet
 
 Bairros: `lib/bairros.js` tem os 94 bairros oficiais (Lei 12.112/2016, mapa "Bairros Oficiais" do ObservaPOA) e apelidos usados pelas fontes. A coleta grava `bairroNome`, `bairrosAfetados` e `regioesSemBairro` nos desligamentos de água.
 
+## Login e Seus lugares (passo 4)
+
+Login com Google (popup, Firebase 11.6.1 pelo CDN). Configuração pública em `web/firebase-config.js`. Cada pessoa grava só `users/{uid}/lugares/{id}` (`firestore.rules`). `web/lugares.js` cruza lugar × desligamento: luz por rua e número (`seu número` / `sua rua`), água por bairro (`seu bairro` / `parte do bairro`).
+
+## Avisos no celular (passo 5)
+
+- **Aparelho:** `manifest.json` + `icones/` (PWA; no iPhone só com o app na Tela de Início), `sw.js` (mostra o aviso e abre `/?abrir=<id>`), botão "Ligar avisos neste aparelho" (grava `users/{uid}/push/{sha256(endpoint)}`), "Mandar aviso de teste", "Desligar". Sair da conta desliga os avisos do aparelho.
+- **Servidor:** `/api/coletar` roda os avisos depois da coleta (no máximo 1 rodada a cada 5 min). `lib/avisos.js` decide; `lib/push.js` registra em `avisos/{uid}_{evento}_{tipo}` (nunca repete) e manda com `web-push`. Inscrição vencida (404/410) é apagada.
+- **Tipos:** `novo` (atinge um lugar; emergência em andamento), `vespera` (20h do dia anterior), `removido` (saiu da lista antes de começar; só com a fonte respondendo bem). Silêncio das 22h às 7h, menos o urgente (agora ou em até 3 h). Vários lugares da mesma pessoa no mesmo desligamento = um aviso.
+- **Chaves VAPID:** criadas pelo próprio servidor na primeira vez e guardadas em `controle/vapid` (nada para colar na Vercel). `/api/push-chave` devolve a pública.
+- `/api/push-teste` (POST, token do Firebase): manda um teste para os aparelhos da pessoa.
+
 ## Endpoints
 
 - `GET /api/desligamentos`: lista pública (cache de 2 min na CDN). Se o retrato tem mais de 15 min, tenta coletar antes.
@@ -60,7 +72,9 @@ Se uma fonte falha, a coleta mantém os desligamentos antigos dela que ainda val
 - `lib/servir.js`: resposta de `/api/desligamentos`.
 - `lib/bairros.js`: bairros oficiais e apelidos.
 - `web/logica.js`: lógica das telas (datas, grupos, busca, situação das fontes).
-- `tests/`: testes sem internet e sem Firestore (sites e banco simulados). `tests/ui.test.mjs` abre a página no Chrome com Playwright (API simulada, relógio parado); sem Chrome, esses testes são pulados.
+- `web/lugares.js`, `web/aparelho.js`: lugares e avisos no navegador.
+- `lib/avisos.js`, `lib/push.js`: decisão e envio dos avisos.
+- `tests/`: testes sem internet e sem Firestore (sites e banco simulados). `tests/ui*.test.mjs` e `tests/sw.test.mjs` abrem a página no Chrome com Playwright (API simulada, relógio parado, Firebase e push falsos em `tests/stubs` e `tests/apoio/navegador.mjs`; o falso do Firestore aplica as mesmas regras). Sem Chrome, esses testes são pulados.
 
 ## Testes
 
