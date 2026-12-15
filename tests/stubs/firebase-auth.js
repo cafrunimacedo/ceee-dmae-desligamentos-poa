@@ -4,7 +4,10 @@
 //   window.__testePopupErro       código de erro do popup (ex.: 'auth/unauthorized-domain')
 function criarUsuario(u) {
   if (!u) return null;
-  return { uid: 'uid_' + u.email.replace(/[^a-z0-9]/gi, '_'), email: u.email, displayName: u.displayName ?? null, emailVerified: true };
+  return {
+    uid: 'uid_' + u.email.replace(/[^a-z0-9]/gi, '_'), email: u.email, displayName: u.displayName ?? null, emailVerified: true,
+    getIdToken: async () => `token-de-${u.email}`,
+  };
 }
 const A = (window.__fbAuth ||= { user: criarUsuario(window.__testeUsuarioInicial), listeners: [] });
 

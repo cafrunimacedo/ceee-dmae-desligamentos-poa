@@ -45,6 +45,48 @@ export function criarArmazemFalso(inicial = {}) {
       const antes = docs[k] ?? {};
       docs[k] = { ...antes, ...structuredClone(dados), execucoes: (antes.execucoes ?? 0) + 1 };
     },
+
+    // ---------- Avisos (passo 5) ----------
+    async obterOuCriarVapid(gerar) {
+      if (!docs['controle/vapid']) docs['controle/vapid'] = { ...gerar(), criadaEm: 'agora' };
+      return structuredClone(docs['controle/vapid']);
+    },
+    async reservarAvisos(agora, intervaloMs) {
+      const u = docs['controle/avisos']?.ultimaEm;
+      if (u && agora.getTime() - Date.parse(u) < intervaloMs) return false;
+      docs['controle/avisos'] = { ultimaEm: agora.toISOString() };
+      return true;
+    },
+    async lerLugaresDeTodos() {
+      return Object.entries(docs)
+        .filter(([k]) => /^users\/[^/]+\/lugares\/[^/]+$/.test(k))
+        .map(([k, v]) => ({ uid: k.split('/')[1], id: k.split('/')[3], ...structuredClone(v) }));
+    },
+    async lerInscricoes() {
+      return Object.entries(docs)
+        .filter(([k]) => /^users\/[^/]+\/push\/[^/]+$/.test(k))
+        .map(([k, v]) => ({ uid: k.split('/')[1], caminho: k, endpoint: v.endpoint, keys: { p256dh: v.p256dh, auth: v.auth } }));
+    },
+    async lerInscricoesDe(uid) {
+      return (await this.lerInscricoes()).filter((i) => i.uid === uid);
+    },
+    async lerAvisosEnviados(desdeIso) {
+      return new Map(
+        Object.entries(docs)
+          .filter(([k, v]) => k.startsWith('avisos/') && v.enviadoEm >= desdeIso)
+          .map(([k, v]) => [k.slice('avisos/'.length), structuredClone(v)])
+      );
+    },
+    async registrarAviso(chave, dados) {
+      chamadas.push(`registrarAviso:${chave}`);
+      if (docs[`avisos/${chave}`]) return false;
+      docs[`avisos/${chave}`] = structuredClone(dados);
+      return true;
+    },
+    async apagarInscricao(caminho) {
+      chamadas.push(`apagarInscricao:${caminho}`);
+      delete docs[caminho];
+    },
   };
 }
 

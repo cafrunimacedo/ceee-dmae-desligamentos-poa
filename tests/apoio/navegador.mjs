@@ -11,6 +11,37 @@ const RAIZ = path.resolve(AQUI, '..', '..');
 const STUBS = path.resolve(AQUI, '..', 'stubs');
 const CHROME = ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable'].find(existsSync);
 
+// Chave pública VAPID qualquer, no formato certo (65 bytes em base64url).
+const CHAVE_PUBLICA_TESTE = Buffer.from([4, ...Array.from({ length: 64 }, (_, i) => i + 1)]).toString('base64url');
+
+// Avisos falsos no navegador: Notification, PushManager e service worker controlados pelo teste.
+// window.__testePush = { permissao: 'default'|'granted'|'denied', responder: 'granted'|'denied', inscrito: bool }
+function pushFalso() {
+  const cfg = window.__testePush;
+  if (!cfg) return;
+  let permissao = cfg.permissao ?? 'default';
+  window.Notification = class {
+    static get permission() { return permissao; }
+    static async requestPermission() { permissao = cfg.responder ?? 'granted'; return permissao; }
+  };
+  window.PushManager = function PushManager() {};
+  const novaInscricao = () => ({
+    endpoint: 'https://push.teste/aparelho-1',
+    toJSON() { return { endpoint: this.endpoint, keys: { p256dh: 'BPchaveDeTeste123', auth: 'authTeste123' } }; },
+    async unsubscribe() { inscricao = null; cfg.cancelada = true; return true; },
+  });
+  let inscricao = cfg.inscrito ? novaInscricao() : null;
+  const pushManager = {
+    async getSubscription() { return inscricao; },
+    async subscribe(op) { cfg.chaveRecebida = op?.applicationServerKey?.length ?? null; inscricao = novaInscricao(); return inscricao; },
+  };
+  const reg = { pushManager, scope: '/' };
+  Object.defineProperty(navigator, 'serviceWorker', {
+    configurable: true,
+    value: { register: async () => reg, getRegistration: async () => reg, ready: Promise.resolve(reg) },
+  });
+}
+
 const CONFIG = {
   nenhuma: 'export const firebaseConfig = null;\nexport const FIREBASE_VERSAO = "11.6.1";\n',
   teste: 'export const firebaseConfig = { apiKey: "teste", authDomain: "teste.firebaseapp.com", projectId: "teste" };\nexport const FIREBASE_VERSAO = "11.6.1";\n',
@@ -30,7 +61,12 @@ export async function prepararNavegador() {
   const pw = await carregarPlaywright();
   if (!pw || !CHROME) return { motivo: 'sem Chrome ou playwright neste ambiente' };
 
-  const estado = { api: { status: 200, corpo: respostaApi() }, pedidosApi: 0 };
+  const estado = {
+    api: { status: 200, corpo: respostaApi() },
+    pedidosApi: 0,
+    pushTeste: { status: 200, corpo: { ok: true, aparelhos: 1, entregues: 1, removidas: 0, erros: [] } },
+    pedidosPushTeste: [],
+  };
   const servidor = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     if (url.pathname === '/api/desligamentos') {
@@ -39,22 +75,40 @@ export async function prepararNavegador() {
       res.end(JSON.stringify(estado.api.corpo));
       return;
     }
+    if (url.pathname === '/api/push-chave') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, publicKey: CHAVE_PUBLICA_TESTE }));
+      return;
+    }
+    if (url.pathname === '/api/push-teste') {
+      estado.pedidosPushTeste.push({ metodo: req.method, autorizacao: req.headers.authorization ?? null });
+      res.writeHead(estado.pushTeste.status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(estado.pushTeste.corpo));
+      return;
+    }
     const arquivo = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
-    if (!/^(index\.html|web\/[\w-]+\.js|lib\/(normalizar|bairros)\.js)$/.test(arquivo)) {
+    if (!/^(index\.html|manifest\.json|sw\.js|icones\/[\w-]+\.png|web\/[\w-]+\.js|lib\/(normalizar|bairros)\.js)$/.test(arquivo)) {
       res.writeHead(404).end();
       return;
     }
-    res.writeHead(200, { 'Content-Type': arquivo.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' });
+    const tipo = arquivo.endsWith('.js') ? 'text/javascript' : arquivo.endsWith('.json') ? 'application/json' : arquivo.endsWith('.png') ? 'image/png' : 'text/html; charset=utf-8';
+    res.writeHead(200, { 'Content-Type': tipo });
     res.end(await readFile(path.join(RAIZ, arquivo)));
   });
   await new Promise((r) => servidor.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${servidor.address().port}`;
   const navegador = await pw.chromium.launch({ executablePath: CHROME, headless: true });
 
-  // opcoes: largura, altura, caminho, config ('nenhuma' | 'teste'), usuarioInicial, popupUsuario, popupErro, docs
+  // opcoes: largura, altura, caminho, config ('nenhuma' | 'teste'), usuarioInicial, popupUsuario, popupErro, docs,
+  //         push (ver pushFalso), userAgent
   async function abrir(opcoes = {}) {
     const { largura = 1024, altura = 900, caminho = '/', config = 'nenhuma' } = opcoes;
-    const contexto = await navegador.newContext({ viewport: { width: largura, height: altura }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo' });
+    const contexto = await navegador.newContext({
+      viewport: { width: largura, height: altura }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo',
+      ...(opcoes.userAgent ? { userAgent: opcoes.userAgent } : {}),
+    });
+    await contexto.addInitScript((p) => { window.__testePush = p ?? null; }, opcoes.push ?? null);
+    await contexto.addInitScript(pushFalso);
     await contexto.addInitScript((o) => {
       window.__testeUsuarioInicial = o.usuarioInicial ?? null;
       window.__testePopupUsuario = o.popupUsuario ?? null;
@@ -80,6 +134,8 @@ export async function prepararNavegador() {
     abrir,
     base,
     definirApi: (api) => (estado.api = api),
+    definirPushTeste: (r) => (estado.pushTeste = r),
+    pedidosPushTeste: () => estado.pedidosPushTeste,
     pedidosApi: () => estado.pedidosApi,
     fechar: async () => {
       await navegador.close();

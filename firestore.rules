@@ -27,6 +27,22 @@ service cloud.firestore {
       allow update: if dono(uid) && lugarValido(request.resource.data) && request.resource.data.criadoEm == resource.data.criadoEm;
     }
 
+    // Aparelhos com avisos ligados (Web Push). Só a própria pessoa grava; o servidor lê para mandar os avisos.
+    function inscricaoValida(d) {
+      return d.keys().hasOnly(['endpoint', 'p256dh', 'auth', 'aparelho', 'criadoEm'])
+        && d.keys().hasAll(['endpoint', 'p256dh', 'auth', 'aparelho', 'criadoEm'])
+        && d.endpoint is string && d.endpoint.size() <= 1000 && d.endpoint.matches('https://.+')
+        && d.p256dh is string && d.p256dh.size() >= 10 && d.p256dh.size() <= 200
+        && d.auth is string && d.auth.size() >= 8 && d.auth.size() <= 100
+        && d.aparelho is string && d.aparelho.size() <= 80
+        && d.criadoEm == request.time;
+    }
+
+    match /users/{uid}/push/{pushId} {
+      allow read, delete: if dono(uid);
+      allow create, update: if dono(uid) && inscricaoValida(request.resource.data);
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

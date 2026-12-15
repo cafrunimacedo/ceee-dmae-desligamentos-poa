@@ -6,6 +6,11 @@
   <title>Desligamentos de luz e água em Porto Alegre</title>
   <meta name="description" content="Desligamentos programados e emergenciais de luz (CEEE Equatorial) e água (DMAE) em Porto Alegre, num só lugar.">
   <meta name="theme-color" content="#0f172a">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="apple-touch-icon" href="/icones/icone-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Desligamentos">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%230f172a'/%3E%3Cpath d='M13 3 6 13h5l-1 8 7-10h-5z' fill='%23fbbf24'/%3E%3C/svg%3E">
   <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
   <style>
@@ -78,6 +83,7 @@
     import { validarLugar, situacaoDoLugar, eventosDosLugares, nomeDoBairro, MAX_LUGARES } from '/web/lugares.js';
     import { BAIRROS } from '/lib/bairros.js';
     import { firebaseConfig, FIREBASE_VERSAO } from '/web/firebase-config.js';
+    import { ehIOS, descricaoAparelho, base64UrlParaBytes, idDaInscricao, situacaoDosAvisos } from '/web/aparelho.js';
 
     // ---------- Ícones (desenhos do Lucide, ISC) ----------
     const SVG = (corpo, classe = 'icone') =>
@@ -96,6 +102,7 @@
       lapis: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>',
       lixo: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
       mais: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+      sino: '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>',
     };
     const icone = (nome, classe) => SVG(ICONES[nome], classe);
     // O span fica (com as classes de posição) e recebe o desenho dentro.
@@ -136,6 +143,9 @@
       lugares: [],
       lugaresCarregados: false,
       lugaresErro: null,
+      // Avisos no aparelho (passo 5)
+      avisos: { situacao: null, ocupado: false },
+      abrirAoCarregar: params.get('abrir'), // vindo de um aviso: abre esse desligamento
     };
     const cacheBusca = new Map();
     const $ = (id) => document.getElementById(id);
@@ -170,6 +180,7 @@
         estado.dados = corpo;
         estado.erro = null;
         cacheBusca.clear();
+        if (estado.abrirAoCarregar) setTimeout(abrirDoAviso, 0);
       } catch (e) {
         estado.erro = e.message;
       } finally {
@@ -401,6 +412,7 @@
         authMod.onAuthStateChanged(fb.auth, (u) => {
           estado.usuario = u ? { uid: u.uid, nome: u.displayName || u.email || 'Você', email: u.email } : null;
           ouvirLugares();
+          atualizarAvisos({ sincronizar: true });
           desenhar();
         });
       } catch (e) {
@@ -455,6 +467,8 @@
 
     async function sair() {
       try {
+        // Ao sair, este aparelho para de receber os avisos desta conta.
+        if (estado.avisos.situacao === 'ativo') await desativarAvisos({ silencioso: true });
         await fb.a.signOut(fb.auth);
         avisar('ok', 'Você saiu da conta.');
       } catch (e) {
@@ -586,6 +600,180 @@
         );
       }
       caixa.append(lista);
+      caixa.append(caixaDeAvisos());
+    }
+
+    // ---------- Avisos neste aparelho (Web Push) ----------
+    const suportaPush = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+    const instalado = () => window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
+    const noIOS = () => ehIOS(navigator.userAgent, navigator.platform, navigator.maxTouchPoints);
+    let registroSW = null;
+
+    async function prepararServiceWorker() {
+      if (!('serviceWorker' in navigator)) return null;
+      try {
+        registroSW = await navigator.serviceWorker.register('/sw.js');
+        return registroSW;
+      } catch (e) {
+        console.warn('service worker não registrado', e);
+        return null;
+      }
+    }
+
+    async function inscricaoAtual() {
+      if (!suportaPush()) return null;
+      const reg = registroSW ?? (await navigator.serviceWorker.getRegistration('/'));
+      return reg ? reg.pushManager.getSubscription() : null;
+    }
+
+    async function gravarInscricao(sub) {
+      const { f, db } = fb;
+      const json = sub.toJSON();
+      const id = await idDaInscricao(json.endpoint);
+      await f.setDoc(f.doc(db, 'users', estado.usuario.uid, 'push', id), {
+        endpoint: json.endpoint,
+        p256dh: json.keys.p256dh,
+        auth: json.keys.auth,
+        aparelho: descricaoAparelho(navigator.userAgent),
+        criadoEm: f.serverTimestamp(),
+      });
+    }
+
+    // Descobre a situação; com sincronizar, regrava a inscrição deste aparelho (o servidor pode ter apagado).
+    async function atualizarAvisos({ sincronizar = false } = {}) {
+      if (!estado.usuario) {
+        estado.avisos.situacao = null;
+        return;
+      }
+      const sub = await inscricaoAtual().catch(() => null);
+      estado.avisos.situacao = situacaoDosAvisos({
+        ios: noIOS(), instalado: instalado(), suporte: suportaPush(),
+        permissao: 'Notification' in window ? Notification.permission : 'default', inscrito: Boolean(sub),
+      });
+      if (sincronizar && sub && estado.avisos.situacao === 'ativo') {
+        await gravarInscricao(sub).catch((e) => console.warn('inscrição não regravada', e));
+      }
+      desenhar();
+    }
+
+    async function ativarAvisos() {
+      estado.avisos.ocupado = true;
+      desenhar();
+      try {
+        const permissao = await Notification.requestPermission();
+        if (permissao !== 'granted') {
+          avisar('erro', permissao === 'denied'
+            ? 'Os avisos ficaram bloqueados. Para liberar, mude a permissão de notificações deste site nas configurações do navegador.'
+            : 'Você não permitiu os avisos agora. Dá para tentar de novo quando quiser.');
+          return;
+        }
+        const reg = registroSW ?? (await prepararServiceWorker()) ?? (await navigator.serviceWorker.ready);
+        const resp = await fetch('/api/push-chave');
+        const corpo = await resp.json().catch(() => null);
+        if (!resp.ok || !corpo?.publicKey) throw Object.assign(new Error(corpo?.erro ?? `HTTP ${resp.status}`), { code: `chave-${resp.status}` });
+        const chave = base64UrlParaBytes(corpo.publicKey);
+        let sub;
+        try {
+          sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: chave });
+        } catch (e) {
+          // Inscrição antiga com outra chave: cancela e tenta de novo.
+          if (e?.name !== 'InvalidStateError') throw e;
+          await (await reg.pushManager.getSubscription())?.unsubscribe();
+          sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: chave });
+        }
+        await gravarInscricao(sub);
+        avisar('ok', 'Avisos ligados neste aparelho.');
+      } catch (e) {
+        avisar('erro', `Não foi possível ligar os avisos ${motivo({ code: e?.code ?? e?.name, message: e?.message })}`);
+      } finally {
+        estado.avisos.ocupado = false;
+        await atualizarAvisos();
+      }
+    }
+
+    async function desativarAvisos({ silencioso = false } = {}) {
+      estado.avisos.ocupado = true;
+      desenhar();
+      try {
+        const sub = await inscricaoAtual();
+        if (sub) {
+          const { f, db } = fb;
+          const id = await idDaInscricao(sub.endpoint);
+          await f.deleteDoc(f.doc(db, 'users', estado.usuario.uid, 'push', id)).catch(() => {});
+          await sub.unsubscribe();
+        }
+        if (!silencioso) avisar('ok', 'Avisos desligados neste aparelho.');
+      } catch (e) {
+        if (!silencioso) avisar('erro', `Não foi possível desligar os avisos ${motivo({ code: e?.code ?? e?.name, message: e?.message })}`);
+      } finally {
+        estado.avisos.ocupado = false;
+        await atualizarAvisos();
+      }
+    }
+
+    async function testarAvisos() {
+      estado.avisos.ocupado = true;
+      desenhar();
+      try {
+        const token = await fb.auth.currentUser.getIdToken();
+        const resp = await fetch('/api/push-teste', { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+        const corpo = await resp.json().catch(() => null);
+        if (!resp.ok || !corpo?.ok) throw Object.assign(new Error(corpo?.erro ?? resp.statusText), { code: resp.status });
+        if (corpo.entregues > 0) {
+          avisar('ok', `Aviso de teste enviado para ${corpo.entregues} ${corpo.entregues === 1 ? 'aparelho' : 'aparelhos'}. Deve chegar em alguns segundos.`);
+        } else {
+          avisar('erro', `O aviso de teste não foi entregue (${corpo.erros?.[0] ?? (corpo.removidas ? 'a inscrição deste aparelho venceu; ligue os avisos de novo' : 'motivo desconhecido')}).`);
+        }
+      } catch (e) {
+        avisar('erro', `Não foi possível mandar o teste ${motivo(e)}`);
+      } finally {
+        estado.avisos.ocupado = false;
+        await atualizarAvisos();
+      }
+    }
+
+    function caixaDeAvisos() {
+      const s = estado.avisos.situacao;
+      if (!s) return null;
+      const botao = (texto, acao, principal, dado) =>
+        el('button', {
+          type: 'button',
+          disabled: estado.avisos.ocupado,
+          class: principal
+            ? 'rounded-full bg-slate-900 px-4 py-1.5 text-sm font-semibold text-white disabled:opacity-50'
+            : 'rounded-full border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 disabled:opacity-50',
+          onclick: acao,
+          [dado]: '',
+        }, texto);
+      const textos = {
+        instalar: 'No iPhone, os avisos só funcionam com o app na Tela de Início: toque em Compartilhar (o quadrado com a seta) → “Adicionar à Tela de Início”. Depois abra pelo ícone, entre de novo e ligue os avisos.',
+        'sem-suporte': 'Este navegador não recebe avisos. No Android, use o Chrome; no iPhone, adicione o app à Tela de Início.',
+        bloqueado: 'Os avisos estão bloqueados para este site. Libere as notificações nas configurações do navegador e volte aqui.',
+        ativo: 'Avisos ligados neste aparelho. Você recebe um aviso quando um desligamento atingir seus lugares, e um lembrete às 20h da véspera.',
+        desligado: 'Receba um aviso no celular quando um desligamento atingir seus lugares, e um lembrete às 20h da véspera.',
+      };
+      return el('div', { class: 'mt-3 rounded-xl border border-slate-200 bg-white p-3 text-sm', 'data-avisos': s },
+        el('p', { class: 'flex items-start gap-2 text-slate-700' }, el('span', { class: 'mt-0.5 text-slate-500', html: icone('sino', 'icone-sm') }), textos[s]),
+        s === 'desligado' ? el('div', { class: 'mt-2' }, botao('Ligar avisos neste aparelho', ativarAvisos, true, 'data-ligar-avisos')) : null,
+        s === 'ativo'
+          ? el('div', { class: 'mt-2 flex flex-wrap gap-2' },
+              botao('Mandar aviso de teste', testarAvisos, false, 'data-testar-avisos'),
+              botao('Desligar', () => desativarAvisos(), false, 'data-desligar-avisos'))
+          : null
+      );
+    }
+
+    // Veio de um aviso (?abrir=id): abre o desligamento e tira o parâmetro da URL.
+    function abrirDoAviso() {
+      const id = estado.abrirAoCarregar;
+      estado.abrirAoCarregar = null;
+      params.delete('abrir');
+      guardarNaUrl();
+      if (!estado.dados?.desligamentos.some((d) => d.id === id)) {
+        avisar('ok', 'Esse desligamento não está mais na lista.');
+        return;
+      }
+      irParaDesligamento(id);
     }
 
     // ---------- Janela (formulário e confirmação) ----------
@@ -755,6 +943,7 @@
 
     desenhar();
     carregar();
+    prepararServiceWorker();
     iniciarFirebase();
   </script>
 </body>
