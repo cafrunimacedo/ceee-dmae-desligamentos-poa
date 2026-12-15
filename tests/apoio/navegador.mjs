@@ -10,6 +10,8 @@ const AQUI = path.dirname(fileURLToPath(import.meta.url));
 const RAIZ = path.resolve(AQUI, '..', '..');
 const STUBS = path.resolve(AQUI, '..', 'stubs');
 const CHROME = ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable'].find(existsSync);
+// Um pixel transparente: os pedaços do mapa do OpenStreetMap, sem internet.
+const PNG_VAZIO = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 
 // Chave pública VAPID qualquer, no formato certo (65 bytes em base64url).
 const CHAVE_PUBLICA_TESTE = Buffer.from([4, ...Array.from({ length: 64 }, (_, i) => i + 1)]).toString('base64url');
@@ -87,7 +89,7 @@ export async function prepararNavegador() {
       return;
     }
     const arquivo = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
-    if (!/^(index\.html|manifest\.json|sw\.js|icones\/[\w-]+\.png|web\/[\w-]+\.js|lib\/(normalizar|bairros)\.js)$/.test(arquivo)) {
+    if (!/^(index\.html|manifest\.json|sw\.js|icones\/[\w-]+\.png|web\/[\w-]+\.js|web\/bairros-mapa\.json|lib\/(normalizar|bairros)\.js)$/.test(arquivo)) {
       res.writeHead(404).end();
       return;
     }
@@ -100,7 +102,7 @@ export async function prepararNavegador() {
   const navegador = await pw.chromium.launch({ executablePath: CHROME, headless: true });
 
   // opcoes: largura, altura, caminho, config ('nenhuma' | 'teste'), usuarioInicial, popupUsuario, popupErro, docs,
-  //         push (ver pushFalso), userAgent
+  //         push (ver pushFalso), userAgent, leaflet ('normal' | 'fora' | 'alterado': o CDN cai ou entrega outro arquivo)
   async function abrir(opcoes = {}) {
     const { largura = 1024, altura = 900, caminho = '/', config = 'nenhuma' } = opcoes;
     const contexto = await navegador.newContext({
@@ -115,8 +117,20 @@ export async function prepararNavegador() {
       window.__testePopupErro = o.popupErro ?? null;
       window.__testeDocs = o.docs ?? {};
     }, { usuarioInicial: opcoes.usuarioInicial, popupUsuario: opcoes.popupUsuario, popupErro: opcoes.popupErro, docs: opcoes.docs });
-    // Sem internet: Tailwind vira script vazio; o Firebase do CDN vira o falso de tests/stubs.
-    await contexto.route('https://cdn.jsdelivr.net/**', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: '' }));
+    // Sem internet: Tailwind vira script vazio; o Leaflet vem do node_modules; os pedaços do mapa viram um quadrado
+    // vazio; o Firebase do CDN vira o falso de tests/stubs.
+    const leaflet = { modo: opcoes.leaflet ?? 'normal', pedidos: 0 };
+    await contexto.route('https://cdn.jsdelivr.net/**', (r) => {
+      const url = r.request().url();
+      const arq = url.match(/\/npm\/leaflet@1\.9\.4\/dist\/(leaflet\.(?:js|css))$/)?.[1];
+      if (!arq) return r.fulfill({ status: 200, contentType: 'text/javascript', body: '' });
+      leaflet.pedidos++;
+      if (leaflet.modo === 'fora') return r.fulfill({ status: 503, body: '' });
+      let corpo = readFileSync(path.join(RAIZ, 'node_modules/leaflet/dist', arq), 'utf8');
+      if (leaflet.modo === 'alterado') corpo += '\n/* mudado */';
+      r.fulfill({ status: 200, contentType: arq.endsWith('.css') ? 'text/css' : 'text/javascript', headers: { 'access-control-allow-origin': '*' }, body: corpo });
+    });
+    await contexto.route('https://tile.openstreetmap.org/**', (r) => r.fulfill({ status: 200, contentType: 'image/png', body: PNG_VAZIO }));
     await contexto.route('https://www.gstatic.com/firebasejs/**', (r) => {
       const nome = new URL(r.request().url()).pathname.split('/').pop();
       r.fulfill({ status: 200, contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' }, body: readFileSync(path.join(STUBS, nome), 'utf8') });
@@ -127,7 +141,7 @@ export async function prepararNavegador() {
     pagina.on('pageerror', (e) => erros.push(e.message));
     await pagina.clock.setFixedTime(AGORA);
     await pagina.goto(base + caminho);
-    return { pagina, contexto, erros };
+    return { pagina, contexto, erros, leaflet };
   }
 
   return {
