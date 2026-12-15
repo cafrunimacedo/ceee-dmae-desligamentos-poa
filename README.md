@@ -16,6 +16,17 @@ App público que mostra os desligamentos de luz (CEEE Equatorial) e de água (DM
 
 Quando a Equatorial publica uma versão nova do app da Agência Virtual, a coleta descobre os valores novos (`moduleVersion`/`apiVersion`) sozinha e guarda em `controle/agencia`.
 
+## Telas (passo 3)
+
+`index.html` (um arquivo, JS puro, Tailwind pelo CDN, ícones SVG do Lucide embutidos) + `web/logica.js` (lógica sem DOM, testada no Node):
+- Lista por dia: **Agora** (em execução ou entre início e fim), **Hoje**, **Amanhã**, e os dias seguintes.
+- Filtro Tudo / Água / Luz e busca por bairro ou rua (sem acento, com abreviações como "Av."/"Avenida", "Dra."/"Doutora"; número precisa bater inteiro). Busca e filtro ficam na URL (`?q=...&f=agua`).
+- Cartão abre o detalhe: bairros afetados, local do serviço, endereços (luz), link para a fonte oficial.
+- Situação de cada fonte no topo (em dia / parada no tempo / erro com o motivo real).
+- Todo texto das fontes entra na página por `textContent` (nunca como HTML).
+
+Bairros: `lib/bairros.js` tem os 94 bairros oficiais (Lei 12.112/2016, mapa "Bairros Oficiais" do ObservaPOA) e apelidos usados pelas fontes. A coleta grava `bairroNome`, `bairrosAfetados` e `regioesSemBairro` nos desligamentos de água.
+
 ## Endpoints
 
 - `GET /api/desligamentos`: lista pública (cache de 2 min na CDN). Se o retrato tem mais de 15 min, tenta coletar antes.
@@ -47,7 +58,9 @@ Se uma fonte falha, a coleta mantém os desligamentos antigos dela que ainda val
 - `lib/coleta.js`: monta e grava o retrato.
 - `lib/armazem.js`: Firestore e mensagens de erro em português.
 - `lib/servir.js`: resposta de `/api/desligamentos`.
-- `tests/`: testes sem internet e sem Firestore (sites e banco simulados).
+- `lib/bairros.js`: bairros oficiais e apelidos.
+- `web/logica.js`: lógica das telas (datas, grupos, busca, situação das fontes).
+- `tests/`: testes sem internet e sem Firestore (sites e banco simulados). `tests/ui.test.mjs` abre a página no Chrome com Playwright (API simulada, relógio parado); sem Chrome, esses testes são pulados.
 
 ## Testes
 

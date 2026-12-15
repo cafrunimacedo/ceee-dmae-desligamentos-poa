@@ -2,16 +2,382 @@
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Desligamentos de luz e água em Porto Alegre</title>
+  <meta name="description" content="Desligamentos programados e emergenciais de luz (CEEE Equatorial) e água (DMAE) em Porto Alegre, num só lugar.">
+  <meta name="theme-color" content="#0f172a">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%230f172a'/%3E%3Cpath d='M13 3 6 13h5l-1 8 7-10h-5z' fill='%23fbbf24'/%3E%3C/svg%3E">
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 36rem; margin: 3rem auto; padding: 0 1rem; line-height: 1.6; color: #1f2937; }
-    a { color: #0369a1; }
+    body { -webkit-tap-highlight-color: transparent; }
+    .icone { width: 1.25rem; height: 1.25rem; flex: none; }
+    .icone-sm { width: 1rem; height: 1rem; flex: none; }
+    [hidden] { display: none !important; }
   </style>
 </head>
-<body>
-  <h1>Desligamentos de luz e água em Porto Alegre</h1>
-  <p>Em construção. Em breve: os desligamentos da CEEE Equatorial e do DMAE num só lugar, com aviso no celular.</p>
-  <p><a href="/api/teste-fontes">Teste das fontes</a></p>
+<body class="bg-slate-50 text-slate-900 antialiased">
+  <div class="mx-auto max-w-2xl px-4 pb-16 pt-6 sm:pt-10">
+
+    <header class="mb-5">
+      <h1 class="text-2xl font-bold tracking-tight sm:text-3xl">Desligamentos em Porto Alegre</h1>
+      <p class="mt-1 text-slate-600">Luz (CEEE Equatorial) e água (DMAE), num só lugar.</p>
+      <div class="mt-3 flex items-center gap-3 text-sm text-slate-500">
+        <span id="atualizado" aria-live="polite">Carregando…</span>
+        <button id="atualizar" type="button" class="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1 font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50">
+          <span data-icone="atualizar"></span> Atualizar
+        </button>
+      </div>
+    </header>
+
+    <section id="fontes" class="mb-5 space-y-2" aria-label="Situação das fontes"></section>
+
+    <div class="sticky top-0 z-10 -mx-4 mb-4 bg-slate-50/95 px-4 py-2 backdrop-blur">
+      <label for="busca" class="sr-only">Buscar rua ou bairro</label>
+      <div class="relative">
+        <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" data-icone="buscar"></span>
+        <input id="busca" type="search" autocomplete="off" enterkeyhint="search"
+          placeholder="Buscar bairro ou rua (ex.: Petrópolis)"
+          class="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-3 text-base shadow-sm outline-none focus:border-slate-500 focus:ring-2 focus:ring-slate-200">
+      </div>
+      <div class="mt-2 flex gap-2" role="group" aria-label="Filtrar por serviço">
+        <button type="button" data-filtro="tudo" class="filtro">Tudo</button>
+        <button type="button" data-filtro="agua" class="filtro"><span data-icone="agua"></span> Água</button>
+        <button type="button" data-filtro="luz" class="filtro"><span data-icone="luz"></span> Luz</button>
+      </div>
+      <p id="dica-luz" class="mt-2 text-xs text-slate-500" hidden>Para luz, busque pelo nome da rua: a CEEE não informa o bairro.</p>
+    </div>
+
+    <div id="estado" class="mb-4" aria-live="polite"></div>
+    <main id="lista" class="space-y-6"></main>
+
+    <footer class="mt-12 border-t border-slate-200 pt-6 text-sm text-slate-500">
+      <p>App não oficial. Os dados vêm dos sites do DMAE e da CEEE Equatorial e podem mudar sem aviso. Confira sempre nas fontes oficiais:</p>
+      <ul class="mt-2 space-y-1">
+        <li><a class="text-sky-700 underline" href="https://prefeitura.poa.br/dmae/interrupcoes-no-abastecimento-de-agua" target="_blank" rel="noopener">DMAE: interrupções no abastecimento de água</a></li>
+        <li><a class="text-sky-700 underline" href="https://agenciavirtual.equatorialenergia.com.br/DesligamentoProgramado/" target="_blank" rel="noopener">CEEE Equatorial: desligamento programado</a></li>
+      </ul>
+    </footer>
+  </div>
+
+  <script type="module">
+    import {
+      agruparPorDia, faixaDeHorario, tituloDoEvento, resumoDoEvento, casaBusca, enderecosQueCasam,
+      situacaoDasFontes, acontecendoAgora, previsaoVencida, hora, diaEmPoa, enderecoBonito,
+    } from '/web/logica.js';
+
+    // ---------- Ícones (desenhos do Lucide, ISC) ----------
+    const SVG = (corpo, classe = 'icone') =>
+      `<svg class="${classe}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${corpo}</svg>`;
+    const ICONES = {
+      agua: '<path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/>',
+      luz: '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
+      buscar: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+      atualizar: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+      alerta: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+      ok: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+      relogio: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+      seta: '<path d="m6 9 6 6 6-6"/>',
+      externo: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+    };
+    const icone = (nome, classe) => SVG(ICONES[nome], classe);
+    // O span fica (com as classes de posição) e recebe o desenho dentro.
+    document.querySelectorAll('[data-icone]').forEach((s) => {
+      s.innerHTML = icone(s.dataset.icone, 'icone-sm');
+      s.classList.add('inline-flex');
+    });
+
+    // ---------- DOM seguro: todo texto entra por textContent ----------
+    function el(tag, atributos = {}, ...filhos) {
+      const n = document.createElement(tag);
+      for (const [k, v] of Object.entries(atributos)) {
+        if (v === undefined || v === null || v === false) continue;
+        if (k === 'class') n.className = v;
+        else if (k === 'html') n.innerHTML = v; // só para ícones fixos deste arquivo
+        else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+        else n.setAttribute(k, v === true ? '' : String(v));
+      }
+      for (const f of filhos.flat()) {
+        if (f === null || f === undefined || f === false) continue;
+        n.append(f instanceof Node ? f : document.createTextNode(String(f)));
+      }
+      return n;
+    }
+
+    // ---------- Estado ----------
+    const params = new URLSearchParams(location.search);
+    const estado = {
+      dados: null,
+      erro: null,
+      carregando: false,
+      busca: params.get('q') ?? '',
+      filtro: ['agua', 'luz'].includes(params.get('f')) ? params.get('f') : 'tudo',
+      abertos: new Set(),
+    };
+    const cacheBusca = new Map();
+    const $ = (id) => document.getElementById(id);
+    $('busca').value = estado.busca;
+
+    const FONTE_OFICIAL = {
+      agua: { texto: 'Ver no site do DMAE', url: 'https://prefeitura.poa.br/dmae/interrupcoes-no-abastecimento-de-agua' },
+      luz: { texto: 'Ver na CEEE Equatorial', url: 'https://agenciavirtual.equatorialenergia.com.br/DesligamentoProgramado/' },
+    };
+
+    // ---------- Carregar ----------
+    async function carregar() {
+      if (estado.carregando) return;
+      estado.carregando = true;
+      $('atualizar').disabled = true;
+      try {
+        let resp;
+        try {
+          resp = await fetch('/api/desligamentos', { cache: 'no-store' });
+        } catch (e) {
+          throw new Error(`sem conexão: ${e.message}`);
+        }
+        let corpo = null;
+        try {
+          corpo = await resp.json();
+        } catch {
+          /* tratado abaixo */
+        }
+        if (!resp.ok || !corpo?.ok) {
+          throw new Error(`erro ${resp.status}: ${corpo?.erro ?? resp.statusText ?? 'resposta inválida'}`);
+        }
+        estado.dados = corpo;
+        estado.erro = null;
+        cacheBusca.clear();
+      } catch (e) {
+        estado.erro = e.message;
+      } finally {
+        estado.carregando = false;
+        $('atualizar').disabled = false;
+        desenhar();
+      }
+    }
+
+    // ---------- Desenhar ----------
+    function desenharCabecalho(agora) {
+      const d = estado.dados;
+      if (!d) {
+        $('atualizado').textContent = estado.carregando ? 'Carregando…' : 'Sem dados';
+        return;
+      }
+      const dia = diaEmPoa(d.geradoEm) === diaEmPoa(agora) ? '' : ` de ${diaEmPoa(d.geradoEm).split('-').reverse().slice(0, 2).join('/')}`;
+      $('atualizado').textContent = `Atualizado às ${hora(d.geradoEm)}${dia}`;
+    }
+
+    function desenharFontes(agora) {
+      const caixa = $('fontes');
+      caixa.replaceChildren();
+      if (!estado.dados) return;
+      const estilo = {
+        ok: 'border-emerald-200 bg-emerald-50 text-emerald-900',
+        aviso: 'border-amber-300 bg-amber-50 text-amber-900',
+        erro: 'border-red-300 bg-red-50 text-red-900',
+      };
+      for (const s of situacaoDasFontes(estado.dados.fontes, agora)) {
+        caixa.append(
+          el('div', { class: `flex items-start gap-2 rounded-lg border px-3 py-2 text-sm ${estilo[s.nivel]}`, 'data-fonte': s.fonte, 'data-nivel': s.nivel },
+            el('span', { class: 'mt-0.5', html: icone(s.nivel === 'ok' ? 'ok' : 'alerta', 'icone-sm') }),
+            el('span', {}, s.texto)
+          )
+        );
+      }
+      if (estado.dados.avisoColeta) {
+        caixa.append(el('p', { class: 'text-xs text-slate-500' }, `Os dados podem estar atrasados: ${estado.dados.avisoColeta}`));
+      }
+    }
+
+    function desenharFiltros() {
+      document.querySelectorAll('[data-filtro]').forEach((b) => {
+        const ativo = b.dataset.filtro === estado.filtro;
+        b.setAttribute('aria-pressed', String(ativo));
+        b.className = `filtro inline-flex items-center gap-1 rounded-full border px-3 py-1 text-sm font-medium ${
+          ativo ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+        }`;
+      });
+      $('dica-luz').hidden = !(estado.busca.trim() && estado.filtro !== 'agua');
+    }
+
+    function selo(texto, cores) {
+      return el('span', { class: `inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold ${cores}` }, texto);
+    }
+
+    function cartao(ev, agora) {
+      const agua = ev.servico === 'agua';
+      const aberto = estado.abertos.has(ev.id);
+      const agoraSim = acontecendoAgora(ev, agora);
+      const vencida = previsaoVencida(ev, agora);
+      const idDetalhes = `det-${ev.id}`;
+
+      const selos = el('div', { class: 'mt-1 flex flex-wrap gap-1' },
+        agoraSim ? selo('Agora', 'bg-red-600 text-white') : null,
+        ev.natureza === 'emergencial' ? selo('Emergência', 'bg-red-100 text-red-800') : selo('Programado', 'bg-slate-100 text-slate-700'),
+        vencida ? selo('Previsão vencida', 'bg-amber-100 text-amber-900') : null
+      );
+
+      const casados = !agua && estado.busca.trim() ? enderecosQueCasam(ev, estado.busca) : [];
+
+      const cabeca = el('button', {
+        type: 'button',
+        class: 'flex w-full items-start gap-3 p-4 text-left',
+        'aria-expanded': String(aberto),
+        'aria-controls': idDetalhes,
+        onclick: () => {
+          if (estado.abertos.has(ev.id)) estado.abertos.delete(ev.id);
+          else estado.abertos.add(ev.id);
+          desenhar();
+        },
+      },
+        el('span', {
+          class: `mt-0.5 rounded-full p-2 ${agua ? 'bg-sky-100 text-sky-700' : 'bg-amber-100 text-amber-700'}`,
+          html: icone(agua ? 'agua' : 'luz'),
+          title: agua ? 'Água' : 'Luz',
+        }),
+        el('span', { class: 'min-w-0 flex-1' },
+          el('span', { class: 'block text-xs font-semibold uppercase tracking-wide text-slate-500' }, agua ? 'Água · DMAE' : 'Luz · CEEE'),
+          el('span', { class: 'block font-semibold leading-snug', 'data-titulo': '' }, tituloDoEvento(ev)),
+          el('span', { class: 'mt-0.5 flex items-center gap-1 text-sm text-slate-700', 'data-horario': '' },
+            el('span', { html: icone('relogio', 'icone-sm') }), faixaDeHorario(ev)),
+          selos,
+          el('span', { class: 'mt-1 block text-sm text-slate-600', 'data-resumo': '' }, resumoDoEvento(ev)),
+          casados.length ? el('span', { class: 'mt-1 block text-sm font-medium text-slate-800' }, `Inclui: ${casados.slice(0, 3).join('; ')}${casados.length > 3 ? '…' : ''}`) : null
+        ),
+        el('span', { class: `mt-1 text-slate-400 transition-transform ${aberto ? 'rotate-180' : ''}`, html: icone('seta') })
+      );
+
+      const linhas = [];
+      const item = (rotulo, valor) => (valor ? el('div', {}, el('dt', { class: 'text-xs font-semibold uppercase text-slate-500' }, rotulo), el('dd', { class: 'mt-0.5' }, valor)) : null);
+
+      if (vencida) {
+        linhas.push(el('p', { class: 'rounded-md bg-amber-50 px-3 py-2 text-amber-900' }, `Previsão era ${hora(ev.fim)}. Ainda consta em execução.`));
+      }
+      if (agua) {
+        const bairros = (ev.bairrosAfetados ?? []).map((b) => b.nome + (b.parcial ? ' (parte)' : ''));
+        linhas.push(
+          item('Tipo', ev.tipo),
+          item('Situação', ev.situacao),
+          item('Local do serviço', ev.local ? enderecoBonito(ev.local) : null),
+          bairros.length ? item('Bairros afetados', el('ul', { class: 'list-disc pl-5' }, bairros.map((b) => el('li', {}, b)))) : null,
+          ev.regioesSemBairro?.length ? item('Outras áreas citadas', ev.regioesSemBairro.join(', ')) : null,
+          item('Texto original do DMAE', el('span', { class: 'text-slate-500' }, ev.regioesTexto))
+        );
+      } else {
+        const enderecos = (ev.enderecos ?? []).map((e) => enderecoBonito(e.texto)).sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true }));
+        linhas.push(
+          item('Situação', ev.situacao),
+          item(`Endereços (${enderecos.length})`, el('ul', { class: 'max-h-64 overflow-auto pl-5 list-disc' }, enderecos.map((e) => el('li', {}, e)))),
+          ev.codigoRede ? item('Código de rede da CEEE', ev.codigoRede) : null,
+          ev.descricao ? item('Descrição', ev.descricao) : null
+        );
+      }
+      const fonte = FONTE_OFICIAL[ev.servico];
+      linhas.push(
+        el('a', { class: 'inline-flex items-center gap-1 font-medium text-sky-700 underline', href: fonte.url, target: '_blank', rel: 'noopener' },
+          fonte.texto, el('span', { html: icone('externo', 'icone-sm') }))
+      );
+
+      const detalhes = el('div', { id: idDetalhes, class: 'border-t border-slate-100 px-4 pb-4 pt-3 text-sm', hidden: !aberto },
+        el('dl', { class: 'space-y-3' }, linhas));
+
+      return el('article', {
+        class: `overflow-hidden rounded-xl border bg-white shadow-sm ${agoraSim ? 'border-red-300' : 'border-slate-200'}`,
+        'data-id': ev.id,
+        'data-servico': ev.servico,
+      }, cabeca, detalhes);
+    }
+
+    function desenharLista(agora) {
+      const lista = $('lista');
+      const caixaEstado = $('estado');
+      lista.replaceChildren();
+      caixaEstado.replaceChildren();
+
+      if (estado.erro) {
+        caixaEstado.append(
+          el('div', { class: 'rounded-lg border border-red-300 bg-red-50 p-4 text-red-900', 'data-erro': '' },
+            el('p', { class: 'font-semibold' }, 'Não foi possível carregar os desligamentos.'),
+            el('p', { class: 'mt-1 text-sm' }, `(${estado.erro})`),
+            el('button', { type: 'button', class: 'mt-3 rounded-full border border-red-300 bg-white px-3 py-1 text-sm font-medium', onclick: carregar }, 'Tentar de novo')
+          )
+        );
+      }
+      if (!estado.dados) {
+        if (!estado.erro) caixaEstado.append(el('p', { class: 'text-slate-500' }, 'Carregando…'));
+        return;
+      }
+
+      const eventos = estado.dados.desligamentos.filter(
+        (ev) => (estado.filtro === 'tudo' || ev.servico === estado.filtro) && casaBusca(ev, estado.busca, cacheBusca)
+      );
+
+      if (!eventos.length) {
+        const q = estado.busca.trim();
+        const texto = q
+          ? `Nada encontrado para “${q}”.`
+          : estado.filtro === 'luz'
+            ? 'Nenhum desligamento de luz previsto.'
+            : estado.filtro === 'agua'
+              ? 'Nenhum desligamento de água previsto.'
+              : 'Nenhum desligamento previsto.';
+        caixaEstado.append(el('div', { class: 'rounded-lg border border-slate-200 bg-white p-6 text-center text-slate-600', 'data-vazio': '' }, texto));
+        return;
+      }
+
+      for (const g of agruparPorDia(eventos, agora)) {
+        lista.append(
+          el('section', { 'data-grupo': g.chave, 'aria-label': g.titulo },
+            el('h2', { class: `mb-2 text-sm font-bold uppercase tracking-wide ${g.chave === 'agora' ? 'text-red-700' : 'text-slate-500'}` }, g.titulo),
+            el('div', { class: 'space-y-3' }, g.eventos.map((ev) => cartao(ev, agora)))
+          )
+        );
+      }
+    }
+
+    function desenhar() {
+      const agora = new Date();
+      desenharCabecalho(agora);
+      desenharFontes(agora);
+      desenharFiltros();
+      desenharLista(agora);
+    }
+
+    // ---------- Eventos ----------
+    function guardarNaUrl() {
+      const p = new URLSearchParams();
+      if (estado.busca.trim()) p.set('q', estado.busca.trim());
+      if (estado.filtro !== 'tudo') p.set('f', estado.filtro);
+      const s = p.toString();
+      history.replaceState(null, '', s ? `?${s}` : location.pathname);
+    }
+
+    let espera = null;
+    $('busca').addEventListener('input', (e) => {
+      estado.busca = e.target.value;
+      clearTimeout(espera);
+      espera = setTimeout(() => {
+        guardarNaUrl();
+        desenhar();
+      }, 120);
+    });
+    document.querySelectorAll('[data-filtro]').forEach((b) =>
+      b.addEventListener('click', () => {
+        estado.filtro = b.dataset.filtro;
+        guardarNaUrl();
+        desenhar();
+      })
+    );
+    $('atualizar').addEventListener('click', carregar);
+
+    // Atualiza sozinho a cada 5 min com a página aberta, e ao voltar para ela.
+    setInterval(() => document.visibilityState === 'visible' && carregar(), 5 * 60 * 1000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible' || !estado.dados) return;
+      if (Date.now() - Date.parse(estado.dados.geradoEm) > 5 * 60 * 1000) carregar();
+    });
+
+    desenhar();
+    carregar();
+  </script>
 </body>
 </html>
