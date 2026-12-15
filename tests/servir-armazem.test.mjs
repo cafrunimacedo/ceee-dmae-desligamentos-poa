@@ -68,6 +68,28 @@ test('lerContaDeServico: aceita o arquivo como veio e os estragos comuns ao cola
   assert.deepEqual(lerContaDeServico(quebrado.replace(/\n/g, '\r\n')), CONTA); // Windows
 });
 
+test('lerContaDeServico: a mesma chave colada duas vezes funciona; duas chaves diferentes dão erro claro', () => {
+  // Igual ao que aconteceu em produção: 2 × o arquivo, sem nada entre eles.
+  assert.deepEqual(lerContaDeServico(JSON_OK + JSON_OK), CONTA);
+  assert.deepEqual(lerContaDeServico(`${JSON_OK}\n${JSON_OK}\n`), CONTA);
+  // Duplicada e com quebras de linha de verdade no private_key.
+  const quebrado = JSON_OK.replace(/\\n/g, '\n');
+  assert.deepEqual(lerContaDeServico(quebrado + quebrado), CONTA);
+
+  const outra = JSON.stringify({ ...CONTA, private_key: 'outra' }, null, 2);
+  let msg = '';
+  try {
+    lerContaDeServico(JSON_OK + outra);
+  } catch (e) {
+    msg = e.message;
+  }
+  assert.match(msg, /^CHAVES_DIFERENTES: .*2 chaves diferentes/);
+  assert.ok(!msg.includes('SEGREDO'), 'a mensagem não pode mostrar a chave');
+
+  // Lixo entre objetos não é aceito.
+  assert.throws(() => lerContaDeServico(`${JSON_OK} oi ${JSON_OK}`), (e) => /^CONFIGURACAO_INVALIDA/.test(e.message));
+});
+
 test('lerContaDeServico: chave cortada dá pistas sem mostrar o conteúdo', () => {
   const cortada = JSON_OK.slice(0, 120);
   let msg = '';

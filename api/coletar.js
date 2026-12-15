@@ -4,14 +4,22 @@
 import { coletar } from '../lib/coleta.js';
 import { criarArmazemFirestore, explicarErro } from '../lib/armazem.js';
 
+// Qual deploy respondeu (para saber se uma variável nova da Vercel já está valendo).
+function implantacao() {
+  return {
+    commit: (process.env.VERCEL_GIT_COMMIT_SHA || '').slice(0, 7) || null,
+    deploy: process.env.VERCEL_URL || null,
+  };
+}
+
 export default async function handler(req, res) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   try {
     const resultado = await coletar({ armazem: criarArmazemFirestore() });
-    res.status(200).send(JSON.stringify({ ok: true, ...resultado }, null, 2));
+    res.status(200).send(JSON.stringify({ ok: true, ...resultado, implantacao: implantacao() }, null, 2));
   } catch (e) {
     console.error('coletar falhou', e);
-    res.status(500).send(JSON.stringify({ ok: false, erro: explicarErro(e) }, null, 2));
+    res.status(500).send(JSON.stringify({ ok: false, erro: explicarErro(e), implantacao: implantacao() }, null, 2));
   }
 }
