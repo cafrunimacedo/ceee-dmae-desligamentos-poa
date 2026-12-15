@@ -1,75 +1,25 @@
-// Testes da tela no Chrome de verdade (Playwright), com a API simulada e o relógio parado em 15/12/2026 11:30.
-// Precisa do Chrome do sistema e do pacote playwright (local ou global). Sem eles, os testes são pulados com aviso.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import http from 'node:http';
-import { readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { AGORA, respostaApi, amostraDesligamentos } from './apoio/amostras.mjs';
+import { respostaApi, amostraDesligamentos, AGORA } from './apoio/amostras.mjs';
+import { prepararNavegador } from './apoio/navegador.mjs';
 
-const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const CHROME = ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable'].find(existsSync);
-
-async function carregarPlaywright() {
-  try {
-    return await import('playwright');
-  } catch {
-    const global = '/opt/npm-tools/node_modules/playwright/index.mjs';
-    return existsSync(global) ? import(global) : null;
-  }
-}
-
-let pw, navegador, servidor, base;
-let api = { status: 200, corpo: respostaApi() }; // o que /api/desligamentos devolve
-let pedidosApi = 0;
-
+// Testes da tela no Chrome de verdade (Playwright), com a API simulada e o relógio parado em 15/12/2026 11:30.
+// Sem Chrome ou playwright, são pulados com aviso.
+let nav;
 const pular = { skip: false };
+let api;
 
 before(async () => {
-  pw = await carregarPlaywright();
-  if (!pw || !CHROME) {
-    pular.skip = 'sem Chrome ou playwright neste ambiente';
-    return;
-  }
-  servidor = http.createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://x');
-    if (url.pathname === '/api/desligamentos') {
-      pedidosApi++;
-      res.writeHead(api.status, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(api.corpo));
-      return;
-    }
-    const arquivo = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
-    if (!/^(index\.html|web\/[\w-]+\.js)$/.test(arquivo)) {
-      res.writeHead(404).end();
-      return;
-    }
-    res.writeHead(200, { 'Content-Type': arquivo.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' });
-    res.end(await readFile(path.join(RAIZ, arquivo)));
-  });
-  await new Promise((r) => servidor.listen(0, '127.0.0.1', r));
-  base = `http://127.0.0.1:${servidor.address().port}`;
-  navegador = await pw.chromium.launch({ executablePath: CHROME, headless: true });
+  nav = await prepararNavegador();
+  if (nav.motivo) pular.skip = nav.motivo;
 });
+after(async () => nav?.fechar?.());
 
-after(async () => {
-  await navegador?.close();
-  servidor?.close();
-});
-
-async function abrir({ largura = 1024, altura = 900, caminho = '/' } = {}) {
-  const contexto = await navegador.newContext({ viewport: { width: largura, height: altura }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo' });
-  const pagina = await contexto.newPage();
-  // Sem internet nos testes: o CSS do Tailwind (CDN) vira um script vazio.
-  await pagina.route('https://cdn.jsdelivr.net/**', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: '' }));
-  const erros = [];
-  pagina.on('pageerror', (e) => erros.push(e.message));
-  await pagina.clock.setFixedTime(AGORA);
-  await pagina.goto(base + caminho);
-  return { pagina, contexto, erros };
-}
+const abrir = (o) => {
+  nav.definirApi(api);
+  return nav.abrir(o);
+};
+const base = () => nav.base;
 
 test('lista: grupos Agora / Hoje / Amanhã / quinta, cartões e situação das fontes', pular, async () => {
   api = { status: 200, corpo: respostaApi() };
@@ -143,14 +93,12 @@ test('busca: bairro afetado, rua com número, nada encontrado, e fica na URL', p
   assert.equal(await pagina.locator('[data-vazio]').textContent(), 'Nada encontrado para “zzz”.');
 
   // Abrir com ?q= já filtra.
-  const outra = await contexto.newPage();
-  await outra.route('https://cdn.jsdelivr.net/**', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: '' }));
-  await outra.clock.setFixedTime(AGORA);
-  await outra.goto(base + '/?q=sarandi&f=agua');
+  const { pagina: outra, contexto: c2 } = await abrir({ caminho: '/?q=sarandi&f=agua' });
   await outra.locator('article').first().waitFor();
   assert.equal(await outra.inputValue('#busca'), 'sarandi');
   assert.equal(await outra.locator('article').count(), 1);
   assert.equal(await outra.locator('[data-filtro="agua"]').getAttribute('aria-pressed'), 'true');
+  await c2.close();
   await contexto.close();
 });
 
@@ -201,7 +149,7 @@ test('erro da API: mostra o motivo real e "Tentar de novo" funciona', pular, asy
   await pagina.locator('[data-erro]').waitFor();
   assert.match(await pagina.locator('[data-erro]').textContent(), /\(erro 503: SEM_DADOS_AINDA: a primeira coleta ainda não terminou\)/);
 
-  api = { status: 200, corpo: respostaApi() };
+  nav.definirApi({ status: 200, corpo: respostaApi() });
   await pagina.getByRole('button', { name: 'Tentar de novo' }).click();
   await pagina.locator('article').first().waitFor();
   assert.equal(await pagina.locator('[data-erro]').count(), 0);
@@ -250,9 +198,9 @@ test('atualizar: botão busca de novo na API', pular, async () => {
   api = { status: 200, corpo: respostaApi() };
   const { pagina, contexto } = await abrir();
   await pagina.locator('article').first().waitFor();
-  const antes = pedidosApi;
+  const antes = nav.pedidosApi();
   await pagina.click('#atualizar');
   await pagina.waitForFunction(() => !document.getElementById('atualizar').disabled);
-  assert.equal(pedidosApi, antes + 1);
+  assert.equal(nav.pedidosApi(), antes + 1);
   await contexto.close();
 });
