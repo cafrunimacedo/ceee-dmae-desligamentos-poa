@@ -112,7 +112,7 @@ async function testarDmae(hoje) {
       ok: true,
       paradas: paradas.length,
       emergenciais: paradas.filter((p) => /emergencial/i.test(p.tipo)).length,
-      ...frescor(paradas.map((p) => paraIso(p.inicio)), hoje),
+      ...frescor(paradas.map((p) => paraIso(p.inicio) ?? paraIso(p.fim)), hoje), // início "-" usa o fim
       amostra: paradas.slice(0, 2),
     });
     if (paradas.length === 0) {
