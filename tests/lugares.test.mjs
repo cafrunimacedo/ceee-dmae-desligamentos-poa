@@ -75,7 +75,7 @@ test('situacaoDoLugar: agora, previsto, nada, fonte parada, serviço desligado',
     },
   });
   const s4 = situacaoDoLugar(lugar({ bairroChave: 'CRISTAL' }), parada, AGORA);
-  assert.deepEqual(s4.luz, { estado: 'sem-dados', texto: 'Luz: a CEEE não publica nada novo desde 03/12' });
+  assert.deepEqual(s4.luz, { estado: 'sem-dados', texto: 'Luz: sem dados em dia da CEEE · confira no site', link: 'https://ceee.equatorialenergia.com.br/desligamento-programado/' });
   assert.deepEqual(s4.agua, { estado: 'sem-dados', texto: 'Água: não foi possível checar agora (DMAE fora do ar)' });
 });
 
