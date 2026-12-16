@@ -1,12 +1,12 @@
 // Login falso com Google (adaptado do app de receitas). Controlado por:
-//   window.__testeUsuarioInicial  usuário já logado ao abrir ({ email, displayName })
+//   window.__testeUsuarioInicial  usuário já logado ao abrir ({ email, displayName, photoURL })
 //   window.__testePopupUsuario    quem "entra" quando o popup abre
 //   window.__testePopupErro       código de erro do popup (ex.: 'auth/unauthorized-domain')
 //   window.__testeExigeLoginRecente  deleteUser pede para entrar de novo até reauthenticateWithPopup
 function criarUsuario(u) {
   if (!u) return null;
   return {
-    uid: 'uid_' + u.email.replace(/[^a-z0-9]/gi, '_'), email: u.email, displayName: u.displayName ?? null, emailVerified: true,
+    uid: 'uid_' + u.email.replace(/[^a-z0-9]/gi, '_'), email: u.email, displayName: u.displayName ?? null, photoURL: u.photoURL ?? null, emailVerified: true,
     getIdToken: async () => `token-de-${u.email}`,
   };
 }

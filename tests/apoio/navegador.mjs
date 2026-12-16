@@ -59,6 +59,12 @@ async function carregarPlaywright() {
 }
 
 // Devolve null (com o motivo) se não houver Chrome ou playwright.
+// Abre o painel do perfil (foto no canto de cima) e espera ele aparecer.
+export async function abrirPerfil(p) {
+  await p.click('[data-perfil]');
+  await p.locator('[data-painel-perfil]').waitFor();
+}
+
 export async function prepararNavegador() {
   const pw = await carregarPlaywright();
   if (!pw || !CHROME) return { motivo: 'sem Chrome ou playwright neste ambiente' };
@@ -110,7 +116,7 @@ export async function prepararNavegador() {
   const navegador = await pw.chromium.launch({ executablePath: CHROME, headless: true });
 
   // opcoes: largura, altura, caminho, config ('nenhuma' | 'teste'), usuarioInicial, popupUsuario, popupErro, docs,
-  //         exigeLoginRecente (apagar a conta pede para entrar de novo),
+  //         exigeLoginRecente (apagar a conta pede para entrar de novo), tailwind (caminho do Tailwind de verdade, para prints),
   //         push (ver pushFalso), userAgent, leaflet ('normal' | 'fora' | 'alterado': o CDN cai ou entrega outro arquivo)
   async function abrir(opcoes = {}) {
     const { largura = 1024, altura = 900, caminho = '/', config = 'nenhuma' } = opcoes;
@@ -133,7 +139,7 @@ export async function prepararNavegador() {
     await contexto.route('https://cdn.jsdelivr.net/**', (r) => {
       const url = r.request().url();
       const arq = url.match(/\/npm\/leaflet@1\.9\.4\/dist\/(leaflet\.(?:js|css))$/)?.[1];
-      if (!arq) return r.fulfill({ status: 200, contentType: 'text/javascript', body: '' });
+      if (!arq) return r.fulfill({ status: 200, contentType: 'text/javascript', body: opcoes.tailwind ? readFileSync(opcoes.tailwind) : '' });
       leaflet.pedidos++;
       if (leaflet.modo === 'fora') return r.fulfill({ status: 503, body: '' });
       let corpo = readFileSync(path.join(RAIZ, 'node_modules/leaflet/dist', arq), 'utf8');
@@ -141,6 +147,9 @@ export async function prepararNavegador() {
       r.fulfill({ status: 200, contentType: arq.endsWith('.css') ? 'text/css' : 'text/javascript', headers: { 'access-control-allow-origin': '*' }, body: corpo });
     });
     await contexto.route('https://tile.openstreetmap.org/**', (r) => r.fulfill({ status: 200, contentType: 'image/png', body: PNG_VAZIO }));
+    // Fotos do Google: /quebrada responde 404 (testa o boneco vazio no lugar).
+    await contexto.route('https://lh3.googleusercontent.com/**', (r) =>
+      r.request().url().includes('/quebrada') ? r.fulfill({ status: 404, body: '' }) : r.fulfill({ status: 200, contentType: 'image/png', body: PNG_VAZIO }));
     await contexto.route('https://www.gstatic.com/firebasejs/**', (r) => {
       const nome = new URL(r.request().url()).pathname.split('/').pop();
       r.fulfill({ status: 200, contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' }, body: readFileSync(path.join(STUBS, nome), 'utf8') });

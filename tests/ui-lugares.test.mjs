@@ -3,7 +3,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { respostaApi } from './apoio/amostras.mjs';
-import { prepararNavegador } from './apoio/navegador.mjs';
+import {prepararNavegador, abrirPerfil } from './apoio/navegador.mjs';
 
 let nav;
 const pular = { skip: false };
@@ -53,8 +53,12 @@ test('entrar, adicionar lugar (com erros do formulário), ver a situação e ir 
 
   await p.locator('[data-convite] button').click();
   await p.locator('[data-sem-lugares]').waitFor();
-  assert.equal(await p.locator('#conta span').textContent(), 'Kaue');
+  await p.locator('[data-perfil="logado"]').waitFor();
+  await abrirPerfil(p);
+  assert.equal(await p.locator('[data-perfil-nome]').textContent(), 'Kaue');
   assert.equal(await p.locator('[data-sair]').textContent(), 'Sair');
+  await p.keyboard.press('Escape');
+  await p.locator('[data-painel-perfil]').waitFor({ state: 'detached' });
 
   // Formulário vazio: erros em cada campo, foco no primeiro.
   await p.click('[data-adicionar]');
@@ -200,6 +204,7 @@ test('sair: volta ao convite e o filtro "Seus lugares" vira "Tudo"', pular, asyn
   });
   await p.locator('[data-lugar]').waitFor();
   assert.equal(await p.locator('[data-filtro="meus"]').getAttribute('aria-pressed'), 'true');
+  await abrirPerfil(p);
   await p.click('[data-sair]');
   await p.locator('[data-convite]').waitFor();
   assert.equal(await p.locator('[data-filtro="tudo"]').getAttribute('aria-pressed'), 'true');
