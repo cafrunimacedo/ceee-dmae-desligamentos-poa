@@ -2,6 +2,7 @@
 //   window.__testeUsuarioInicial  usuário já logado ao abrir ({ email, displayName })
 //   window.__testePopupUsuario    quem "entra" quando o popup abre
 //   window.__testePopupErro       código de erro do popup (ex.: 'auth/unauthorized-domain')
+//   window.__testeExigeLoginRecente  deleteUser pede para entrar de novo até reauthenticateWithPopup
 function criarUsuario(u) {
   if (!u) return null;
   return {
@@ -41,4 +42,25 @@ export function onAuthStateChanged(auth, cb) {
   A.listeners.push(cb);
   setTimeout(() => cb(A.user), 20);
   return () => { A.listeners = A.listeners.filter((x) => x !== cb); };
+}
+export async function reauthenticateWithPopup(user) {
+  await new Promise((r) => setTimeout(r, 30));
+  if (window.__testePopupErro) {
+    const e = new Error(`Firebase: Error (${window.__testePopupErro}).`);
+    e.code = window.__testePopupErro;
+    throw e;
+  }
+  A.reautenticado = true;
+  return { user };
+}
+export async function deleteUser(user) {
+  await new Promise((r) => setTimeout(r, 20));
+  if (window.__testeExigeLoginRecente && !A.reautenticado) {
+    const e = new Error('Firebase: Error (auth/requires-recent-login).');
+    e.code = 'auth/requires-recent-login';
+    throw e;
+  }
+  A.apagado = user.email;
+  A.user = null;
+  A.listeners.slice().forEach((cb) => cb(null));
 }

@@ -87,6 +87,23 @@ export function criarArmazemFalso(inicial = {}) {
       chamadas.push(`apagarInscricao:${caminho}`);
       delete docs[caminho];
     },
+    async apagarAvisosAntigos(antesDeIso) {
+      const velhos = Object.keys(docs).filter((k) => k.startsWith('avisos/') && docs[k].enviadoEm < antesDeIso);
+      velhos.forEach((k) => delete docs[k]);
+      return velhos.length;
+    },
+    async apagarConta(uid) {
+      chamadas.push(`apagarConta:${uid}`);
+      const conta = { lugares: 0, aparelhos: 0, avisos: 0 };
+      for (const k of Object.keys(docs)) {
+        if (k.startsWith(`users/${uid}/lugares/`)) conta.lugares++;
+        else if (k.startsWith(`users/${uid}/push/`)) conta.aparelhos++;
+        else if (k.startsWith('avisos/') && docs[k].uid === uid) conta.avisos++;
+        else if (k !== `users/${uid}`) continue;
+        delete docs[k];
+      }
+      return conta;
+    },
   };
 }
 
