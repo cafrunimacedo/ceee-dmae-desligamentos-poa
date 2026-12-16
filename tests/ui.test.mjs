@@ -139,7 +139,12 @@ test('fontes: CEEE parada no tempo vira aviso; DMAE com erro mostra o motivo', p
   assert.equal(await dmae.getAttribute('data-nivel'), 'erro');
   assert.match(await dmae.textContent(), /HTTP_502: o site respondeu 502 Bad Gateway.*Mostrando dados de 10h49/);
   assert.equal(await ceee.getAttribute('data-nivel'), 'aviso');
-  assert.match(await ceee.textContent(), /não publica desligamentos novos desde 03\/12/);
+  assert.match(await ceee.textContent(), /não publica dados de luz que o app consiga ler \(o mais recente é de 03\/12\)/);
+  assert.deepEqual(await ceee.locator('a[data-link-ceee]').evaluateAll((as) => as.map((a) => [a.textContent, a.href, a.target, a.rel])), [
+    ['Desligamentos programados ↗', 'https://ceee.equatorialenergia.com.br/desligamento-programado/', '_blank', 'noopener'],
+    ['Mapa de faltas de luz ↗', 'https://ceee.equatorialenergia.com.br/monitoramento-de-interrupcoes/', '_blank', 'noopener'],
+  ]);
+  assert.equal(await dmae.locator('a[data-link-ceee]').count(), 0);
   await contexto.close();
 });
 

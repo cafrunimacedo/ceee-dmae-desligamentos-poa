@@ -200,22 +200,41 @@ export function enderecosQueCasam(ev, consulta) {
 
 const NOME_FONTE = { dmae: 'Água (DMAE)', ceee: 'Luz (CEEE)' };
 
-// Uma linha por fonte: { fonte, nivel: 'ok'|'aviso'|'erro', texto }
+// Páginas oficiais da CEEE para a luz. Ficam atrás de uma proteção contra robôs: o servidor do app não lê,
+// mas a pessoa abre no próprio navegador.
+export const CEEE_LINKS = [
+  { chave: 'programados', texto: 'Desligamentos programados', url: 'https://ceee.equatorialenergia.com.br/desligamento-programado/' },
+  { chave: 'faltas', texto: 'Mapa de faltas de luz', url: 'https://ceee.equatorialenergia.com.br/monitoramento-de-interrupcoes/' },
+];
+
+// A luz está sem dados em dia? (A fonte que o app lê não traz nada atual, ou caiu sem nada guardado.)
+// Quando está, o app manda a pessoa para o site da CEEE e avisa que os avisos de luz estão parados.
+export function luzSemDados(fontes, agora) {
+  const f = fontes?.ceee;
+  if (!f) return true;
+  if (f.desligamentos) return false;
+  if (!f.ok) return true;
+  return Boolean(f.ultimaDataNaFonte && f.ultimaDataNaFonte < diaEmPoa(agora));
+}
+
+// Uma linha por fonte: { fonte, nivel: 'ok'|'aviso'|'erro', texto, links? } (links: páginas oficiais para conferir)
 export function situacaoDasFontes(fontes, agora) {
   const hoje = diaEmPoa(agora);
   return ['dmae', 'ceee'].map((fonte) => {
     const f = fontes?.[fonte];
     const nome = NOME_FONTE[fonte];
-    if (!f) return { fonte, nivel: 'erro', texto: `${nome}: ainda sem dados.` };
+    if (!f) return { fonte, nivel: 'erro', texto: `${nome}: ainda sem dados.`, ...(fonte === 'ceee' ? { links: CEEE_LINKS } : {}) };
     if (!f.ok) {
       const desde = f.dadosDe ? ` Mostrando dados de ${hora(f.dadosDe)}${diaEmPoa(f.dadosDe) !== hoje ? ` de ${ddmm(diaEmPoa(f.dadosDe))}` : ''}.` : '';
-      return { fonte, nivel: 'erro', texto: `${nome}: não foi possível ler o site às ${hora(f.lidoEm)} (${f.erro}).${desde}` };
+      const s = { fonte, nivel: 'erro', texto: `${nome}: não foi possível ler o site às ${hora(f.lidoEm)} (${f.erro}).${desde}` };
+      return fonte === 'ceee' && luzSemDados(fontes, agora) ? { ...s, links: CEEE_LINKS } : s;
     }
     if (f.ultimaDataNaFonte && f.ultimaDataNaFonte < hoje && !f.desligamentos) {
       return {
         fonte,
         nivel: 'aviso',
-        texto: `${nome}: a fonte não publica desligamentos novos desde ${ddmm(f.ultimaDataNaFonte)}. Confira também no site oficial.`,
+        texto: `${nome}: a CEEE não publica dados de luz que o app consiga ler (o mais recente é de ${ddmm(f.ultimaDataNaFonte)}). Por isso, os avisos de luz estão parados. Veja no site da CEEE:`,
+        links: CEEE_LINKS,
       };
     }
     const n = f.desligamentos ?? 0;

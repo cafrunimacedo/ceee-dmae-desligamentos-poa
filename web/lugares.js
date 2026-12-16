@@ -3,7 +3,7 @@
 
 import { normalizarEndereco } from '../lib/normalizar.js';
 import { BAIRROS } from '../lib/bairros.js';
-import { acontecendoAgora, previsaoVencida, faixaDeHorario, hora, diaEmPoa, diaCurto } from './logica.js';
+import { acontecendoAgora, previsaoVencida, faixaDeHorario, hora, diaEmPoa, diaCurto, CEEE_LINKS } from './logica.js';
 
 export const MAX_LUGARES = 10;
 const BAIRRO_POR_CHAVE = new Map(BAIRROS.map((b) => [b.chave, b]));
@@ -117,15 +117,22 @@ function linhaDoEvento(servico, ev, nivel, agora) {
   return partes.join(' · ');
 }
 
+// Luz sem dados em dia: a linha do lugar leva ao site da CEEE (desligamentos programados).
+const CONFIRA_NA_CEEE = { link: CEEE_LINKS[0].url, texto: 'Luz: sem dados em dia da CEEE · confira no site' };
+
 function semDesligamento(servico, fonte, agora) {
   const nome = servico === 'luz' ? 'Luz' : 'Água';
   const sigla = servico === 'luz' ? 'CEEE' : 'DMAE';
-  if (!fonte) return { estado: 'sem-dados', texto: `${nome}: ainda sem dados da ${sigla}` };
-  if (!fonte.ok) return { estado: 'sem-dados', texto: `${nome}: não foi possível checar agora (${sigla} fora do ar)` };
+  if (!fonte) return servico === 'luz' ? { estado: 'sem-dados', ...CONFIRA_NA_CEEE } : { estado: 'sem-dados', texto: `${nome}: ainda sem dados do ${sigla}` };
+  if (!fonte.ok) {
+    if (servico === 'luz') return { estado: 'sem-dados', ...CONFIRA_NA_CEEE };
+    return { estado: 'sem-dados', texto: `${nome}: não foi possível checar agora (${sigla} fora do ar)` };
+  }
   const hoje = diaEmPoa(agora);
   if (fonte.ultimaDataNaFonte && fonte.ultimaDataNaFonte < hoje && !fonte.desligamentos) {
+    if (servico === 'luz') return { estado: 'sem-dados', ...CONFIRA_NA_CEEE };
     const [, m, d] = fonte.ultimaDataNaFonte.split('-');
-    return { estado: 'sem-dados', texto: `${nome}: a ${sigla} não publica nada novo desde ${d}/${m}` };
+    return { estado: 'sem-dados', texto: `${nome}: o ${sigla} não publica nada novo desde ${d}/${m}` };
   }
   return { estado: 'normal', texto: `${nome}: nenhum desligamento previsto` };
 }

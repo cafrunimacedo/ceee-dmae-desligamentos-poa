@@ -97,7 +97,7 @@
   <script type="module">
     import {
       agruparPorDia, faixaDeHorario, tituloDoEvento, resumoDoEvento, casaBusca, enderecosQueCasam,
-      situacaoDasFontes, acontecendoAgora, previsaoVencida, hora, diaEmPoa, enderecoBonito,
+      situacaoDasFontes, acontecendoAgora, previsaoVencida, hora, diaEmPoa, enderecoBonito, luzSemDados, CEEE_LINKS,
     } from '/web/logica.js';
     import { validarLugar, situacaoDoLugar, eventosDosLugares, nomeDoBairro, MAX_LUGARES } from '/web/lugares.js';
     import { BAIRROS } from '/lib/bairros.js';
@@ -230,6 +230,12 @@
       $('atualizado').textContent = `Atualizado às ${hora(d.geradoEm)}${dia}`;
     }
 
+    // Links para as páginas oficiais da CEEE (abrem no navegador da pessoa, que passa na proteção do site).
+    function linksDaCeee(extra = '') {
+      return el('span', { class: `flex flex-wrap gap-x-4 gap-y-1 ${extra}`, 'data-links-ceee': '' },
+        CEEE_LINKS.map((l) => el('a', { href: l.url, target: '_blank', rel: 'noopener', class: 'font-semibold underline underline-offset-2', 'data-link-ceee': l.chave }, `${l.texto} ↗`)));
+    }
+
     function desenharFontes(agora) {
       const caixa = $('fontes');
       caixa.replaceChildren();
@@ -243,7 +249,7 @@
         caixa.append(
           el('div', { class: `flex items-start gap-2 rounded-lg border px-3 py-2 text-sm ${estilo[s.nivel]}`, 'data-fonte': s.fonte, 'data-nivel': s.nivel },
             el('span', { class: 'mt-0.5', html: icone(s.nivel === 'ok' ? 'ok' : 'alerta', 'icone-sm') }),
-            el('span', {}, s.texto)
+            el('span', {}, s.texto, s.links ? linksDaCeee('mt-1') : null)
           )
         );
       }
@@ -267,7 +273,7 @@
         }`;
       });
       const noMapa = estado.vista === 'mapa';
-      $('dica-luz').hidden = noMapa || !(estado.busca.trim() && estado.filtro !== 'agua');
+      $('dica-luz').hidden = noMapa || !(estado.busca.trim() && estado.filtro !== 'agua') || luzSemDados(estado.dados?.fontes, new Date());
       $('filtros').hidden = noMapa;
       $('busca').placeholder = noMapa ? 'Buscar bairro (ex.: Petrópolis)' : 'Buscar bairro ou rua (ex.: Petrópolis)';
       document.querySelectorAll('[data-vista]').forEach((b) => {
@@ -408,7 +414,12 @@
             : estado.filtro === 'agua'
               ? 'Nenhum desligamento de água previsto.'
               : 'Nenhum desligamento previsto.';
-        caixaEstado.append(el('div', { class: 'rounded-lg border border-slate-200 bg-white p-6 text-center text-slate-600', 'data-vazio': '' }, texto));
+        const semLuz = estado.filtro !== 'agua' && luzSemDados(estado.dados.fontes, agora);
+        const soLuz = estado.filtro === 'luz' && !q;
+        caixaEstado.append(el('div', { class: 'rounded-lg border border-slate-200 bg-white p-6 text-center text-slate-600', 'data-vazio': '' },
+          semLuz && soLuz ? 'A CEEE não publica dados de luz que o app consiga ler.' : texto,
+          semLuz ? el('p', { class: 'mt-3 text-sm' }, soLuz ? 'Veja os desligamentos de luz direto no site da CEEE:' : 'A luz não aparece aqui agora. Veja no site da CEEE:') : null,
+          semLuz ? linksDaCeee('mt-1 justify-center text-sm text-sky-800') : null));
         return;
       }
 
@@ -578,6 +589,9 @@
         el('span', { class: 'text-left' }, s.texto),
       ];
       const classe = `flex items-start gap-2 text-sm ${COR_ESTADO[s.estado]}`;
+      if (s.link) {
+        return el('a', { href: s.link, target: '_blank', rel: 'noopener', class: `${classe} underline decoration-dotted underline-offset-2`, 'data-situacao': servico, 'data-estado': s.estado }, conteudo);
+      }
       return s.eventoId
         ? el('button', { type: 'button', class: `${classe} underline decoration-dotted underline-offset-2`, 'data-situacao': servico, 'data-estado': s.estado, onclick: () => irParaDesligamento(s.eventoId) }, conteudo)
         : el('div', { class: classe, 'data-situacao': servico, 'data-estado': s.estado }, conteudo);
@@ -795,8 +809,12 @@
         ativo: 'Avisos ligados neste aparelho. Você recebe um aviso quando um desligamento atingir seus lugares, e um lembrete na noite anterior.',
         desligado: 'Receba um aviso no celular quando um desligamento atingir seus lugares, e um lembrete na noite anterior.',
       };
+      const soAgua = (s === 'ativo' || s === 'desligado') && luzSemDados(estado.dados?.fontes, new Date());
       return el('div', { class: 'mt-3 rounded-xl border border-slate-200 bg-white p-3 text-sm', 'data-avisos': s },
         el('p', { class: 'flex items-start gap-2 text-slate-700' }, el('span', { class: 'mt-0.5 text-slate-500', html: icone('sino', 'icone-sm') }), textos[s]),
+        soAgua
+          ? el('p', { class: 'mt-1 text-amber-800', 'data-avisos-so-agua': '' }, 'Por enquanto, só chegam avisos de água: a CEEE não publica dados de luz que o app consiga ler.')
+          : null,
         s === 'desligado' ? el('div', { class: 'mt-2' }, botao('Ligar avisos neste aparelho', ativarAvisos, true, 'data-ligar-avisos')) : null,
         s === 'ativo'
           ? el('div', { class: 'mt-2 flex flex-wrap gap-2' },
