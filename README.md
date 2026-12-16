@@ -14,7 +14,8 @@ App público e gratuito que mostra, num só lugar, os desligamentos de água (DM
 - **Seus lugares** (com login Google): até 10 lugares (apelido, rua, número, bairro), com a situação da luz e da água de cada um.
 - **Avisos no celular** (Web Push): desligamento novo num lugar seu, lembrete na noite anterior e "saiu da lista". Silêncio das 22h às 7h, menos o urgente. No iPhone, só com o app na Tela de Início.
 - **Situação das fontes** no topo, sempre com o motivo real quando algo falha.
-- **Privacidade:** página própria e botão "Apagar minha conta" no rodapé.
+- **Perfil:** foto no canto de cima (a do Google com login; um boneco vazio sem login). O painel tem Entrar ou Sair, os avisos deste aparelho, Privacidade e "Apagar minha conta".
+- **Privacidade:** página própria e botão "Apagar minha conta" no perfil.
 
 ## Fontes
 

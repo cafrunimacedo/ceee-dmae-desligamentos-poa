@@ -23,6 +23,12 @@
     .leaflet-popup-content { margin: 12px 14px; min-width: 200px; }
     .lugar-no-mapa { background: none; border: 0; }
     .lugar-no-mapa > span { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; }
+    /* Painel do perfil: no celular, desce do topo na largura toda; no computador, fica no canto de cima. */
+    #perfil { position: fixed; inset: 0; z-index: 20; background: rgb(15 23 42 / 0.4); }
+    #perfil > [data-painel-perfil] { position: absolute; top: 0; left: 0; right: 0; max-height: 92vh; overflow: auto; }
+    @media (min-width: 640px) {
+      #perfil > [data-painel-perfil] { left: auto; right: 1rem; top: 1rem; width: 24rem; }
+    }
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 antialiased">
@@ -91,11 +97,11 @@
       </ul>
       <p class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1">
         <a class="text-sky-700 underline" href="/privacidade.html" data-privacidade>Privacidade e seus dados</a>
-        <span id="rodape-conta"></span>
       </p>
     </footer>
   </div>
 
+  <div id="perfil" hidden></div>
   <div id="modal" class="fixed inset-0 z-30 flex items-end justify-center bg-slate-900/50 p-0 sm:items-center sm:p-4" hidden></div>
   <div id="toasts" class="pointer-events-none fixed inset-x-0 bottom-4 z-40 flex flex-col items-center gap-2 px-4" aria-live="assertive"></div>
 
@@ -131,6 +137,9 @@
       lixo: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
       mais: '<path d="M5 12h14"/><path d="M12 5v14"/>',
       sino: '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>',
+      pessoa: '<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>',
+      fechar: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+      sair: '<path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>',
       lista: '<path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/>',
       mapa: '<path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/>',
     };
@@ -174,6 +183,7 @@
       lugaresCarregados: false,
       lugaresErro: null,
       apagandoConta: false,
+      perfilAberto: false,
       // Avisos no aparelho (passo 5)
       avisos: { situacao: null, ocupado: false },
       abrirAoCarregar: params.get('abrir'), // vindo de um aviso: abre esse desligamento
@@ -469,7 +479,7 @@
         const app = appMod.initializeApp(firebaseConfig);
         fb = { auth: authMod.getAuth(app), db: fsMod.getFirestore(app), a: authMod, f: fsMod };
         authMod.onAuthStateChanged(fb.auth, (u) => {
-          estado.usuario = u ? { uid: u.uid, nome: u.displayName || u.email || 'Você', email: u.email } : null;
+          estado.usuario = u ? { uid: u.uid, nome: u.displayName || u.email || 'Você', email: u.email, foto: u.photoURL || null } : null;
           ouvirLugares();
           atualizarAvisos({ sincronizar: true });
           desenhar();
@@ -529,6 +539,7 @@
         // Ao sair, este aparelho para de receber os avisos desta conta.
         if (estado.avisos.situacao === 'ativo') await desativarAvisos({ silencioso: true });
         await fb.a.signOut(fb.auth);
+        fecharPerfil();
         avisar('ok', 'Você saiu da conta.');
       } catch (e) {
         avisar('erro', `Não foi possível sair ${motivo(e)}`);
@@ -554,24 +565,122 @@
     }
 
     // ---------- Conta (canto de cima) ----------
+    // ---------- Perfil: foto no canto de cima; Sair, avisos e conta ficam no painel ----------
+    // Foto do Google; sem login (ou se a foto não carregar), um boneco vazio.
+    function avatar(px) {
+      const vazio = () => el('span', {
+        class: 'flex items-center justify-center rounded-full bg-slate-200 text-slate-500',
+        style: `width:${px}px;height:${px}px`,
+        'data-avatar': 'vazio',
+        html: icone('pessoa', px > 40 ? 'h-8 w-8' : 'icone'),
+      });
+      const foto = estado.usuario?.foto;
+      if (!foto) return vazio();
+      const img = el('img', { src: foto, alt: '', referrerpolicy: 'no-referrer', class: 'rounded-full object-cover', style: `width:${px}px;height:${px}px`, 'data-avatar': 'foto' });
+      img.addEventListener('error', () => img.replaceWith(vazio()), { once: true });
+      return img;
+    }
+
+    let contaDesenhada = null;
     function desenharConta() {
       const caixa = $('conta');
-      caixa.replaceChildren();
-      $('rodape-conta').replaceChildren(
-        estado.loginDisponivel && estado.usuario
-          ? el('button', { type: 'button', class: 'text-red-700 underline disabled:opacity-50', disabled: estado.apagandoConta, onclick: confirmarApagarConta, 'data-apagar-conta': '' },
-              estado.apagandoConta ? 'Apagando a conta…' : 'Apagar minha conta')
-          : '');
-      if (!estado.loginDisponivel || estado.usuario === undefined) return;
-      if (!estado.usuario) {
-        caixa.append(el('button', { type: 'button', class: 'rounded-full border border-slate-300 bg-white px-3 py-1 font-medium text-slate-700 hover:bg-slate-100', onclick: entrar, 'data-entrar': '' }, 'Entrar'));
+      if (!estado.loginDisponivel) {
+        caixa.replaceChildren();
+        contaDesenhada = null;
         return;
       }
-      caixa.append(
-        el('div', { class: 'flex flex-col items-end gap-1' },
-          el('span', { class: 'max-w-[9rem] truncate text-slate-600', title: estado.usuario.email ?? '' }, estado.usuario.nome),
-          el('button', { type: 'button', class: 'text-slate-500 underline', onclick: sair, 'data-sair': '' }, 'Sair'))
-      );
+      // Só refaz quando muda (a foto não pisca a cada tecla da busca).
+      const assinatura = `${estado.usuario === undefined ? '?' : estado.usuario?.uid ?? '-'}|${estado.usuario?.foto ?? ''}|${estado.perfilAberto}`;
+      if (assinatura === contaDesenhada) return;
+      contaDesenhada = assinatura;
+      const logado = Boolean(estado.usuario);
+      caixa.replaceChildren(
+        el('button', {
+          type: 'button',
+          class: 'block rounded-full ring-1 ring-slate-300 hover:ring-2 hover:ring-slate-400',
+          'aria-label': logado ? `Seu perfil (${estado.usuario.nome})` : 'Seu perfil: entrar',
+          'aria-haspopup': 'dialog',
+          'aria-expanded': String(estado.perfilAberto),
+          onclick: abrirPerfil,
+          'data-perfil': logado ? 'logado' : 'vazio',
+        }, avatar(36)));
+    }
+
+    let antesDoPerfil = null;
+    function abrirPerfil() {
+      antesDoPerfil = document.activeElement;
+      estado.perfilAberto = true;
+      document.body.style.overflow = 'hidden';
+      desenhar();
+      $('perfil').querySelector('[data-fechar-perfil]')?.focus();
+    }
+    function fecharPerfil({ devolverFoco = true } = {}) {
+      if (!estado.perfilAberto) return;
+      estado.perfilAberto = false;
+      document.body.style.overflow = '';
+      desenhar();
+      if (devolverFoco) (antesDoPerfil?.isConnected ? antesDoPerfil : $('conta').querySelector('[data-perfil]'))?.focus?.();
+    }
+
+    // Botões do painel que guardam o foco quando o painel é redesenhado (ex.: depois de ligar os avisos).
+    const FOCO_NO_PERFIL = ['data-entrar', 'data-ligar-avisos', 'data-testar-avisos', 'data-desligar-avisos', 'data-sair', 'data-apagar-conta', 'data-fechar-perfil'];
+
+    function desenharPerfil() {
+      const fundo = $('perfil');
+      fundo.hidden = !estado.perfilAberto;
+      if (!estado.perfilAberto) {
+        fundo.replaceChildren();
+        return;
+      }
+      const focado = FOCO_NO_PERFIL.find((a) => fundo.contains(document.activeElement) && document.activeElement.hasAttribute(a));
+      const u = estado.usuario;
+      const titulo = el('div', { class: 'flex items-center justify-between' },
+        el('h2', { id: 'perfil-titulo', class: 'text-lg font-bold' }, 'Seu perfil'),
+        el('button', { type: 'button', class: 'rounded-full p-1.5 text-slate-500 hover:bg-slate-100', 'aria-label': 'Fechar', html: icone('fechar', 'icone'), onclick: () => fecharPerfil(), 'data-fechar-perfil': '' }));
+      const privacidade = el('a', { href: '/privacidade.html', class: 'text-sky-700 underline' }, 'Privacidade e seus dados');
+
+      let corpo;
+      if (u === undefined) {
+        corpo = [el('p', { class: 'mt-4 text-sm text-slate-500' }, 'Carregando…')];
+      } else if (!u) {
+        corpo = [
+          el('div', { class: 'mt-4 flex items-center gap-3' }, avatar(56), el('p', { class: 'font-semibold', 'data-perfil-nome': '' }, 'Você não entrou')),
+          el('p', { class: 'mt-3 text-sm text-slate-600' }, 'Entre com o Google para salvar sua casa, o trabalho ou outros lugares e receber avisos no celular.'),
+          el('button', { type: 'button', class: 'mt-4 w-full rounded-full bg-sky-700 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-800', onclick: entrar, 'data-entrar': '' }, 'Entrar com Google'),
+          el('p', { class: 'mt-5 border-t border-slate-200 pt-3 text-sm' }, privacidade),
+        ];
+      } else {
+        corpo = [
+          el('div', { class: 'mt-4 flex items-center gap-3' },
+            avatar(56),
+            el('div', { class: 'min-w-0' },
+              el('p', { class: 'truncate font-semibold', 'data-perfil-nome': '' }, u.nome),
+              u.email ? el('p', { class: 'truncate text-sm text-slate-500', 'data-perfil-email': '' }, u.email) : null)),
+          el('h3', { class: 'mt-5 text-sm font-bold uppercase tracking-wide text-slate-500' }, 'Avisos neste aparelho'),
+          estado.lugaresCarregados && !estado.lugares.length
+            ? el('p', { class: 'mt-2 text-sm text-slate-600', 'data-avisos-sem-lugares': '' }, 'Adicione um lugar em “Seus lugares” para receber avisos quando ele for ficar sem luz ou água.')
+            : caixaDeAvisos() ?? el('p', { class: 'mt-2 text-sm text-slate-500' }, 'Verificando os avisos…'),
+          el('button', {
+            type: 'button',
+            class: 'mt-5 inline-flex w-full items-center justify-center gap-2 rounded-full border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100',
+            onclick: sair,
+            'data-sair': '',
+          }, el('span', { html: icone('sair', 'icone-sm') }), 'Sair'),
+          el('div', { class: 'mt-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-slate-200 pt-3 text-sm' },
+            privacidade,
+            el('button', { type: 'button', class: 'text-red-700 underline disabled:opacity-50', disabled: estado.apagandoConta, onclick: confirmarApagarConta, 'data-apagar-conta': '' },
+              estado.apagandoConta ? 'Apagando a conta…' : 'Apagar minha conta')),
+        ];
+      }
+      const painel = el('div', {
+        class: 'rounded-b-2xl bg-white p-5 shadow-xl sm:rounded-2xl',
+        role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'perfil-titulo',
+        onclick: (e) => e.stopPropagation(),
+        'data-painel-perfil': u ? 'logado' : 'vazio',
+      }, titulo, ...corpo);
+      fundo.replaceChildren(painel);
+      fundo.onclick = () => fecharPerfil();
+      if (focado) painel.querySelector(`[${focado}]`)?.focus();
     }
 
     // ---------- Seus lugares ----------
@@ -668,7 +777,6 @@
         );
       }
       caixa.append(lista);
-      caixa.append(caixaDeAvisos());
     }
 
     // ---------- Avisos neste aparelho (Web Push) ----------
@@ -821,7 +929,7 @@
         desligado: 'Receba um aviso no celular quando um desligamento atingir seus lugares, e um lembrete na noite anterior.',
       };
       const soAgua = (s === 'ativo' || s === 'desligado') && luzSemDados(estado.dados?.fontes, new Date());
-      return el('div', { class: 'mt-3 rounded-xl border border-slate-200 bg-white p-3 text-sm', 'data-avisos': s },
+      return el('div', { class: 'mt-2 rounded-xl border border-slate-200 bg-white p-3 text-sm', 'data-avisos': s },
         el('p', { class: 'flex items-start gap-2 text-slate-700' }, el('span', { class: 'mt-0.5 text-slate-500', html: icone('sino', 'icone-sm') }), textos[s]),
         soAgua
           ? el('p', { class: 'mt-1 text-amber-800', 'data-avisos-so-agua': '' }, 'Por enquanto, só chegam avisos de água: a CEEE não publica dados de luz que o app consiga ler.')
@@ -874,7 +982,9 @@
     }
 
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !$('modal').hidden) fecharJanela();
+      if (e.key !== 'Escape') return;
+      if (!$('modal').hidden) fecharJanela();
+      else if (estado.perfilAberto) fecharPerfil();
     });
 
     const BAIRROS_ORDENADOS = [...BAIRROS].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
@@ -973,6 +1083,7 @@
     // 1) O servidor apaga lugares, aparelhos e registros de avisos (/api/apagar-conta, com o token de login).
     // 2) O navegador apaga o login (Firebase Authentication). Se o Google pedir, a pessoa entra de novo.
     function confirmarApagarConta() {
+      fecharPerfil({ devolverFoco: false });
       abrirJanela('Apagar sua conta?',
         el('div', {},
           el('p', { class: 'text-sm text-slate-600' }, 'Isso apaga seus lugares, os aparelhos que recebem avisos e o registro dos avisos enviados. Depois, apaga o seu login no app. Não dá para desfazer.'),
@@ -1262,6 +1373,7 @@
       const agora = new Date();
       const noMapa = estado.vista === 'mapa';
       desenharConta();
+      desenharPerfil();
       desenharCabecalho(agora);
       desenharLugares(agora);
       desenharFontes(agora);

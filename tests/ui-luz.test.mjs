@@ -3,7 +3,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { respostaApi, amostraDesligamentos } from './apoio/amostras.mjs';
-import { prepararNavegador } from './apoio/navegador.mjs';
+import {prepararNavegador, abrirPerfil } from './apoio/navegador.mjs';
 
 let nav;
 const pular = { skip: false };
@@ -70,6 +70,7 @@ test('luz sem dados: no lugar, a linha da luz é um link para a CEEE; avisos diz
   // A água continua normal (São João / Anchieta: sem água agora na amostra).
   assert.match(await p.locator('[data-situacao="agua"]').textContent(), /Sem água agora/);
 
+  await abrirPerfil(p);
   await p.locator('[data-avisos="desligado"]').waitFor();
   assert.equal(await p.locator('[data-avisos-so-agua]').textContent(),
     'Por enquanto, só chegam avisos de água: a CEEE não publica dados de luz que o app consiga ler.');
@@ -81,11 +82,13 @@ test('luz com dados em dia: nenhum link nem aviso de "só água"; a dica da rua 
   const { pagina: p, contexto, erros } = await abrir(respostaApi(), {
     config: 'teste', usuarioInicial: KAUE, docs: CASA, push: { permissao: 'default', responder: 'granted' },
   });
-  await p.locator('[data-avisos="desligado"]').waitFor();
   await p.locator('[data-situacao="luz"]').waitFor();
+  await abrirPerfil(p);
+  await p.locator('[data-avisos="desligado"]').waitFor();
   assert.equal(await p.locator('a[data-link-ceee]').count(), 0);
   assert.equal(await p.locator('a[data-situacao="luz"]').count(), 0);
   assert.equal(await p.locator('[data-avisos-so-agua]').count(), 0);
+  await p.keyboard.press('Escape');
   await p.fill('#busca', 'protasio');
   await p.locator('#dica-luz').waitFor();
   assert.equal(await p.locator('#dica-luz').isVisible(), true);

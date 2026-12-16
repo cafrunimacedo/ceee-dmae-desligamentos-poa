@@ -2,7 +2,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { respostaApi, amostraDesligamentos } from './apoio/amostras.mjs';
-import { prepararNavegador } from './apoio/navegador.mjs';
+import {prepararNavegador, abrirPerfil } from './apoio/navegador.mjs';
 
 let nav;
 const pular = { skip: false };
@@ -18,10 +18,13 @@ const t = Date.now();
 const CASA = { [`users/${UID}/lugares/a1`]: { apelido: 'Casa', rua: 'Av Protasio Alves', numero: 100, bairroChave: 'ANCHIETA', luz: true, agua: true, criadoEm: t, atualizadoEm: t } };
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1';
 
-const abrir = (o = {}) => {
+// Os avisos ficam no painel do perfil: abre o painel logo depois de carregar (perfil: false para não abrir).
+const abrir = async ({ perfil = true, ...o } = {}) => {
   nav.definirApi({ status: 200, corpo: respostaApi() });
   nav.definirPushTeste({ status: 200, corpo: { ok: true, aparelhos: 1, entregues: 1, removidas: 0, erros: [] } });
-  return nav.abrir({ config: 'teste', usuarioInicial: KAUE, docs: CASA, ...o });
+  const r = await nav.abrir({ config: 'teste', usuarioInicial: KAUE, docs: CASA, ...o });
+  if (perfil) await abrirPerfil(r.pagina);
+  return r;
 };
 const toast = async (p, tipo, texto) => {
   const l = texto ? p.locator(`[data-toast="${tipo}"]`, { hasText: texto }).last() : p.locator(`[data-toast="${tipo}"]`).last();
@@ -111,18 +114,19 @@ test('permissão negada, bloqueado, iPhone fora da Tela de Início, sem lugares'
 
   const c = await abrir({ push: { permissao: 'default' }, docs: {} });
   await c.pagina.locator('[data-sem-lugares]').waitFor();
-  assert.equal(await c.pagina.locator('[data-avisos]').count(), 0); // sem lugares, nada para avisar
+  await c.pagina.locator('[data-avisos-sem-lugares]').waitFor(); // sem lugares, nada para avisar
+  assert.equal(await c.pagina.locator('[data-avisos]').count(), 0);
   await c.contexto.close();
 });
 
 test('abrir pelo aviso (?abrir=id): abre o desligamento e limpa a URL; id velho avisa', pular, async () => {
   const luz = amostraDesligamentos().find((e) => e.servico === 'luz');
-  const { pagina: p, contexto } = await abrir({ caminho: `/?abrir=${encodeURIComponent(luz.id)}` });
+  const { pagina: p, contexto } = await abrir({ perfil: false, caminho: `/?abrir=${encodeURIComponent(luz.id)}` });
   await p.waitForFunction((id) => document.querySelector(`article[data-id="${id}"] button[aria-expanded="true"]`), luz.id);
   assert.ok(!p.url().includes('abrir='));
   await contexto.close();
 
-  const b = await abrir({ caminho: '/?abrir=luz-naoexiste' });
+  const b = await abrir({ perfil: false, caminho: '/?abrir=luz-naoexiste' });
   assert.equal(await toast(b.pagina, 'ok'), 'Esse desligamento não está mais na lista.');
   await b.contexto.close();
 });
