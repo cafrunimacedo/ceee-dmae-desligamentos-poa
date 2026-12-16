@@ -68,6 +68,8 @@ export async function prepararNavegador() {
     pedidosApi: 0,
     pushTeste: { status: 200, corpo: { ok: true, aparelhos: 1, entregues: 1, removidas: 0, erros: [] } },
     pedidosPushTeste: [],
+    apagarConta: { status: 200, corpo: { ok: true, apagados: { lugares: 1, aparelhos: 0, avisos: 0 } } },
+    pedidosApagarConta: [],
   };
   const servidor = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
@@ -88,8 +90,14 @@ export async function prepararNavegador() {
       res.end(JSON.stringify(estado.pushTeste.corpo));
       return;
     }
+    if (url.pathname === '/api/apagar-conta') {
+      estado.pedidosApagarConta.push({ metodo: req.method, autorizacao: req.headers.authorization ?? null });
+      res.writeHead(estado.apagarConta.status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(estado.apagarConta.corpo));
+      return;
+    }
     const arquivo = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
-    if (!/^(index\.html|manifest\.json|sw\.js|icones\/[\w-]+\.png|web\/[\w-]+\.js|web\/bairros-mapa\.json|lib\/(normalizar|bairros)\.js)$/.test(arquivo)) {
+    if (!/^(index\.html|privacidade\.html|manifest\.json|sw\.js|icones\/[\w-]+\.png|web\/[\w-]+\.js|web\/bairros-mapa\.json|lib\/(normalizar|bairros)\.js)$/.test(arquivo)) {
       res.writeHead(404).end();
       return;
     }
@@ -102,6 +110,7 @@ export async function prepararNavegador() {
   const navegador = await pw.chromium.launch({ executablePath: CHROME, headless: true });
 
   // opcoes: largura, altura, caminho, config ('nenhuma' | 'teste'), usuarioInicial, popupUsuario, popupErro, docs,
+  //         exigeLoginRecente (apagar a conta pede para entrar de novo),
   //         push (ver pushFalso), userAgent, leaflet ('normal' | 'fora' | 'alterado': o CDN cai ou entrega outro arquivo)
   async function abrir(opcoes = {}) {
     const { largura = 1024, altura = 900, caminho = '/', config = 'nenhuma' } = opcoes;
@@ -116,7 +125,8 @@ export async function prepararNavegador() {
       window.__testePopupUsuario = o.popupUsuario ?? null;
       window.__testePopupErro = o.popupErro ?? null;
       window.__testeDocs = o.docs ?? {};
-    }, { usuarioInicial: opcoes.usuarioInicial, popupUsuario: opcoes.popupUsuario, popupErro: opcoes.popupErro, docs: opcoes.docs });
+      window.__testeExigeLoginRecente = Boolean(o.exigeLoginRecente);
+    }, { usuarioInicial: opcoes.usuarioInicial, popupUsuario: opcoes.popupUsuario, popupErro: opcoes.popupErro, docs: opcoes.docs, exigeLoginRecente: opcoes.exigeLoginRecente });
     // Sem internet: Tailwind vira script vazio; o Leaflet vem do node_modules; os pedaços do mapa viram um quadrado
     // vazio; o Firebase do CDN vira o falso de tests/stubs.
     const leaflet = { modo: opcoes.leaflet ?? 'normal', pedidos: 0 };
@@ -150,6 +160,8 @@ export async function prepararNavegador() {
     definirApi: (api) => (estado.api = api),
     definirPushTeste: (r) => (estado.pushTeste = r),
     pedidosPushTeste: () => estado.pedidosPushTeste,
+    definirApagarConta: (r) => (estado.apagarConta = r),
+    pedidosApagarConta: () => estado.pedidosApagarConta,
     pedidosApi: () => estado.pedidosApi,
     fechar: async () => {
       await navegador.close();

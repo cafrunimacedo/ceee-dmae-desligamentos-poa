@@ -86,8 +86,13 @@
       <p>App não oficial. Os dados vêm dos sites do DMAE e da CEEE Equatorial e podem mudar sem aviso. Confira sempre nas fontes oficiais:</p>
       <ul class="mt-2 space-y-1">
         <li><a class="text-sky-700 underline" href="https://prefeitura.poa.br/dmae/interrupcoes-no-abastecimento-de-agua" target="_blank" rel="noopener">DMAE: interrupções no abastecimento de água</a></li>
-        <li><a class="text-sky-700 underline" href="https://agenciavirtual.equatorialenergia.com.br/DesligamentoProgramado/" target="_blank" rel="noopener">CEEE Equatorial: desligamento programado</a></li>
+        <li><a class="text-sky-700 underline" href="https://ceee.equatorialenergia.com.br/desligamento-programado/" target="_blank" rel="noopener">CEEE Equatorial: desligamentos programados</a></li>
+        <li><a class="text-sky-700 underline" href="https://ceee.equatorialenergia.com.br/monitoramento-de-interrupcoes/" target="_blank" rel="noopener">CEEE Equatorial: mapa de faltas de luz</a></li>
       </ul>
+      <p class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1">
+        <a class="text-sky-700 underline" href="/privacidade.html" data-privacidade>Privacidade e seus dados</a>
+        <span id="rodape-conta"></span>
+      </p>
     </footer>
   </div>
 
@@ -168,6 +173,7 @@
       lugares: [],
       lugaresCarregados: false,
       lugaresErro: null,
+      apagandoConta: false,
       // Avisos no aparelho (passo 5)
       avisos: { situacao: null, ocupado: false },
       abrirAoCarregar: params.get('abrir'), // vindo de um aviso: abre esse desligamento
@@ -551,6 +557,11 @@
     function desenharConta() {
       const caixa = $('conta');
       caixa.replaceChildren();
+      $('rodape-conta').replaceChildren(
+        estado.loginDisponivel && estado.usuario
+          ? el('button', { type: 'button', class: 'text-red-700 underline disabled:opacity-50', disabled: estado.apagandoConta, onclick: confirmarApagarConta, 'data-apagar-conta': '' },
+              estado.apagandoConta ? 'Apagando a conta…' : 'Apagar minha conta')
+          : '');
       if (!estado.loginDisponivel || estado.usuario === undefined) return;
       if (!estado.usuario) {
         caixa.append(el('button', { type: 'button', class: 'rounded-full border border-slate-300 bg-white px-3 py-1 font-medium text-slate-700 hover:bg-slate-100', onclick: entrar, 'data-entrar': '' }, 'Entrar'));
@@ -956,6 +967,52 @@
               fecharJanela();
               await apagarLugar(lugar);
             } }, 'Apagar'))));
+    }
+
+    // ---------- Apagar minha conta ----------
+    // 1) O servidor apaga lugares, aparelhos e registros de avisos (/api/apagar-conta, com o token de login).
+    // 2) O navegador apaga o login (Firebase Authentication). Se o Google pedir, a pessoa entra de novo.
+    function confirmarApagarConta() {
+      abrirJanela('Apagar sua conta?',
+        el('div', {},
+          el('p', { class: 'text-sm text-slate-600' }, 'Isso apaga seus lugares, os aparelhos que recebem avisos e o registro dos avisos enviados. Depois, apaga o seu login no app. Não dá para desfazer.'),
+          el('p', { class: 'mt-2 text-sm text-slate-600' }, 'Se o Google pedir, entre de novo para confirmar que é você.'),
+          el('div', { class: 'mt-5 flex justify-end gap-2' },
+            el('button', { type: 'button', class: 'rounded-full border border-slate-300 px-4 py-2 text-sm font-medium', onclick: fecharJanela }, 'Cancelar'),
+            el('button', { type: 'button', class: 'rounded-full bg-red-700 px-4 py-2 text-sm font-semibold text-white', 'data-confirmar-apagar-conta': '', onclick: () => {
+              fecharJanela();
+              apagarConta();
+            } }, 'Apagar tudo'))));
+    }
+
+    async function apagarConta() {
+      estado.apagandoConta = true;
+      desenhar();
+      let dadosApagados = false;
+      try {
+        if (estado.avisos.situacao === 'ativo') await desativarAvisos({ silencioso: true }).catch(() => {});
+        const usuario = fb.auth.currentUser;
+        const token = await usuario.getIdToken();
+        const resp = await fetch('/api/apagar-conta', { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+        const corpo = await resp.json().catch(() => null);
+        if (!resp.ok || !corpo?.ok) throw Object.assign(new Error(corpo?.erro ?? resp.statusText), { code: resp.status });
+        dadosApagados = true;
+        try {
+          await fb.a.deleteUser(usuario);
+        } catch (e) {
+          if (e?.code !== 'auth/requires-recent-login') throw e;
+          await fb.a.reauthenticateWithPopup(usuario, new fb.a.GoogleAuthProvider());
+          await fb.a.deleteUser(usuario);
+        }
+        avisar('ok', 'Sua conta foi apagada. Nada seu ficou guardado no app.');
+      } catch (e) {
+        avisar('erro', dadosApagados
+          ? `Seus lugares e avisos foram apagados, mas o login não ${motivo(e)}. Toque em “Apagar minha conta” de novo para terminar.`
+          : `Não foi possível apagar a conta ${motivo(e)}`);
+      } finally {
+        estado.apagandoConta = false;
+        desenhar();
+      }
     }
 
     // ---------- Mapa da água: Leaflet + OpenStreetMap, carregados só quando a pessoa abre o mapa ----------

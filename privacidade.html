@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Privacidade e seus dados · Desligamentos em Porto Alegre</title>
+  <meta name="description" content="O que o app de desligamentos de Porto Alegre guarda sobre você, para quê, por quanto tempo e como apagar.">
+  <meta name="theme-color" content="#0f172a">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%230f172a'/%3E%3Cpath d='M13 3 6 13h5l-1 8 7-10h-5z' fill='%23fbbf24'/%3E%3C/svg%3E">
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+  <style>
+    main h2 { margin-top: 2rem; font-size: 1.125rem; font-weight: 700; }
+    main p, main li { margin-top: 0.5rem; color: #334155; line-height: 1.6; }
+    main ul { list-style: disc; padding-left: 1.25rem; }
+    main a { color: #0369a1; text-decoration: underline; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 antialiased">
+  <div class="mx-auto max-w-2xl px-4 pb-16 pt-6 sm:pt-10">
+    <p><a href="/" class="text-sm font-medium text-sky-700 underline" data-voltar>← Voltar para o app</a></p>
+    <h1 class="mt-4 text-2xl font-bold tracking-tight sm:text-3xl">Privacidade e seus dados</h1>
+    <p class="mt-1 text-sm text-slate-500">Versão de 16/12/2026. Se esta página mudar, a data muda.</p>
+
+    <main>
+      <h2 id="quem">Quem cuida do app</h2>
+      <p>Este app é feito por Kaue, por conta própria e sem fins lucrativos. Não é da CEEE Equatorial nem do DMAE. O código é aberto: <a href="https://github.com/cafrunimacedo/ceee-dmae-desligamentos-poa" target="_blank" rel="noopener">github.com/cafrunimacedo/ceee-dmae-desligamentos-poa</a>.</p>
+
+      <h2 id="sem-login">Sem entrar</h2>
+      <p>Dá para ver os desligamentos sem entrar. Nesse caso, o app não guarda nada sobre você. Não há anúncios, rastreadores nem medição de uso.</p>
+      <p>Como em qualquer site, alguns serviços recebem o endereço de internet (IP) do seu aparelho ao carregar a página:</p>
+      <ul>
+        <li>Vercel, que hospeda o app;</li>
+        <li>jsDelivr, de onde vêm o visual da página e o mapa;</li>
+        <li>OpenStreetMap, que desenha o mapa de fundo (só quando você abre o mapa);</li>
+        <li>Google, de onde vem o sistema de login.</li>
+      </ul>
+
+      <h2 id="com-login">Ao entrar com o Google</h2>
+      <p>Para salvar lugares e receber avisos, você entra com a sua conta Google. Aí o app guarda:</p>
+      <ul>
+        <li><strong>Seu login:</strong> nome, e-mail e foto da conta Google, no Firebase Authentication (do Google). O app usa só para saber que é você e mostrar seu nome no topo.</li>
+        <li><strong>Seus lugares:</strong> apelido (ex.: “Casa”), rua, número, bairro e se você quer saber de luz, de água ou dos dois. Só você consegue ver.</li>
+        <li><strong>Aparelhos com avisos ligados:</strong> o endereço de entrega que o navegador cria para os avisos, as chaves dele e uma descrição como “Android · Chrome”. Os avisos passam pelo serviço do seu navegador (Google, Apple ou Mozilla).</li>
+        <li><strong>Avisos enviados:</strong> qual desligamento, quando e os apelidos dos lugares. Serve para não mandar o mesmo aviso duas vezes.</li>
+      </ul>
+      <p>Os lugares, os aparelhos e os avisos enviados ficam no Firestore (do Google), em São Paulo. O seu navegador também guarda a sessão de login, para você não precisar entrar toda vez.</p>
+
+      <h2 id="para-que">Para quê</h2>
+      <p>Só para mostrar a situação dos seus lugares e mandar os avisos que você ligou. Nada é vendido nem usado para propaganda. Ninguém além de você vê seus lugares.</p>
+
+      <h2 id="quanto-tempo">Por quanto tempo</h2>
+      <ul>
+        <li>Login, lugares e aparelhos: até você apagar.</li>
+        <li>Avisos enviados: 30 dias. Depois, o app apaga sozinho.</li>
+        <li>Registros técnicos da hospedagem (Vercel): por pouco tempo, para resolver falhas.</li>
+      </ul>
+
+      <h2 id="direitos">Seus direitos</h2>
+      <p>Pela LGPD, você pode ver, corrigir e apagar seus dados. No app:</p>
+      <ul>
+        <li><strong>Ver e corrigir:</strong> em “Seus lugares”, toque no lápis para editar ou na lixeira para apagar um lugar.</li>
+        <li><strong>Parar os avisos:</strong> em “Seus lugares”, toque em “Desligar”. Ou bloqueie as notificações do site no navegador.</li>
+        <li><strong>Apagar tudo:</strong> entre no app, vá até o fim da página e toque em “Apagar minha conta”. Isso apaga seus lugares, seus aparelhos, os avisos enviados e o seu login. Não dá para desfazer.</li>
+      </ul>
+
+      <h2 id="contato">Dúvidas</h2>
+      <p>Abra uma conversa (“issue”) no GitHub: <a href="https://github.com/cafrunimacedo/ceee-dmae-desligamentos-poa/issues" target="_blank" rel="noopener" data-contato>github.com/cafrunimacedo/ceee-dmae-desligamentos-poa/issues</a>.</p>
+      <p><strong>Atenção:</strong> o que você escreve lá fica público. Não coloque seu endereço, e-mail ou outros dados pessoais. Para apagar seus dados, use o botão “Apagar minha conta”: não precisa falar com ninguém.</p>
+    </main>
+  </div>
+</body>
+</html>
