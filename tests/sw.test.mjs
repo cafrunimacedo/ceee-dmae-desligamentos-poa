@@ -27,12 +27,17 @@ test('sw.js: push vira notificação com título, texto, ícone e link', pular, 
   const mensagem = { titulo: 'Casa: sem luz amanhã', corpo: '9h – 13h · seu número está na lista', url: '/?abrir=luz-abc', tag: 'luz-abc-novo' };
   await cdp.send('ServiceWorker.deliverPushMessage', { origin: nav.base + '/', registrationId: reg.registrationId, data: JSON.stringify(mensagem) });
 
-  const n = await p.waitForFunction(async () => {
-    const r = await navigator.serviceWorker.ready;
-    const lista = await r.getNotifications();
-    return lista.length ? { titulo: lista[0].title, corpo: lista[0].body, tag: lista[0].tag, url: lista[0].data?.url, icone: lista[0].icon } : null;
-  }, null, { timeout: 5000 });
-  assert.deepEqual(await n.jsonValue(), {
+  // waitForFunction não espera uma função async (a promessa já conta como "pronto"): repete aqui até aparecer.
+  let n = null;
+  for (let i = 0; i < 100 && !n; i++) {
+    n = await p.evaluate(async () => {
+      const r = await navigator.serviceWorker.ready;
+      const lista = await r.getNotifications();
+      return lista.length ? { titulo: lista[0].title, corpo: lista[0].body, tag: lista[0].tag, url: lista[0].data?.url, icone: lista[0].icon } : null;
+    });
+    if (!n) await p.waitForTimeout(50);
+  }
+  assert.deepEqual(n, {
     titulo: 'Casa: sem luz amanhã', corpo: '9h – 13h · seu número está na lista', tag: 'luz-abc-novo', url: '/?abrir=luz-abc', icone: `${nav.base}/icones/icone-192.png`,
   });
   await contexto.close();
