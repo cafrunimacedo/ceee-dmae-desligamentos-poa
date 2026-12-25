@@ -116,7 +116,8 @@ test('filtros: Luz mostra só luz; Água só água; mensagem própria quando vaz
   api = { status: 200, corpo: respostaApi({ desligamentos: amostraDesligamentos().filter((e) => e.servico === 'agua') }) };
   const b = await abrir({ caminho: '/?f=luz' });
   await b.pagina.locator('[data-vazio]').waitFor();
-  assert.equal(await b.pagina.locator('[data-vazio]').textContent(), 'Nenhum desligamento de luz previsto.');
+  assert.equal(await b.pagina.locator('[data-vazio]').textContent(), 'Nenhum desligamento de luz previsto.Faltas de luz agora: mapa da CEEE ↗');
+  assert.equal(await b.pagina.locator('[data-vazio] a[data-mapa-ceee]').getAttribute('href'), 'https://ceee.equatorialenergia.com.br/monitoramento-de-interrupcoes/');
   await b.contexto.close();
 });
 

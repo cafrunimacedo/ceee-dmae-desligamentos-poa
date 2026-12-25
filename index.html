@@ -38,7 +38,6 @@
       <div class="flex items-start justify-between gap-3">
         <div class="min-w-0">
           <h1 class="text-2xl font-bold tracking-tight sm:text-3xl">Desligamentos em Porto Alegre</h1>
-          <p class="mt-1 text-slate-600">Luz (CEEE Equatorial) e água (DMAE), num só lugar.</p>
         </div>
         <div id="conta" class="shrink-0 pt-1 text-sm"></div>
       </div>
@@ -52,7 +51,7 @@
 
     <section id="meus-lugares" class="mb-5" aria-label="Seus lugares"></section>
 
-    <section id="fontes" class="mb-5 space-y-2" aria-label="Situação das fontes"></section>
+    <section id="fontes-alerta" class="mb-5 space-y-2" aria-label="Problemas nas fontes"></section>
 
     <div class="sticky top-0 z-10 -mx-4 mb-4 bg-slate-50/95 px-4 py-2 backdrop-blur">
       <div class="mb-2 grid grid-cols-2 gap-1 rounded-xl border border-slate-300 bg-white p-1" role="group" aria-label="Ver como">
@@ -83,12 +82,20 @@
       <div id="mapa-area" class="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-100" style="height: 55vh; min-height: 320px; isolation: isolate; scroll-margin-top: 8.5rem;"></div>
       <div id="mapa-legenda" class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600"></div>
       <div id="mapa-afetados" class="flex flex-wrap gap-2"></div>
-      <p class="text-xs text-slate-500">O mapa mostra só a água. A CEEE não informa o bairro dos desligamentos de luz: veja a luz na lista.</p>
+      <div class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-luz-no-mapa>
+        <p><strong>Faltas de luz agora:</strong> a CEEE mostra onde falta luz, as equipes trabalhando e a previsão de volta no mapa dela. Este mapa aqui mostra só a água.</p>
+        <a href="https://ceee.equatorialenergia.com.br/monitoramento-de-interrupcoes/" target="_blank" rel="noopener" class="mt-2 inline-block font-semibold underline underline-offset-2" data-mapa-ceee>Ver faltas de luz no mapa da CEEE ↗</a>
+      </div>
       <p id="mapa-fora" class="text-xs text-slate-500" hidden></p>
       <div id="mapa-bairro" class="space-y-3 pt-2" style="scroll-margin-top: 8.5rem;"></div>
     </section>
 
-    <footer class="mt-12 border-t border-slate-200 pt-6 text-sm text-slate-500">
+    <section id="fontes-caixa" class="mt-12" aria-labelledby="fontes-titulo">
+      <h2 id="fontes-titulo" class="mb-2 text-sm font-bold uppercase tracking-wide text-slate-500">Fontes</h2>
+      <div id="fontes" class="space-y-2"></div>
+    </section>
+
+    <footer class="mt-8 border-t border-slate-200 pt-6 text-sm text-slate-500">
       <p>App não oficial. Os dados vêm dos sites do DMAE e da CEEE Equatorial e podem mudar sem aviso. Confira sempre nas fontes oficiais:</p>
       <ul class="mt-2 space-y-1">
         <li><a class="text-sky-700 underline" href="https://prefeitura.poa.br/dmae/interrupcoes-no-abastecimento-de-agua" target="_blank" rel="noopener">DMAE: interrupções no abastecimento de água</a></li>
@@ -252,26 +259,39 @@
         CEEE_LINKS.map((l) => el('a', { href: l.url, target: '_blank', rel: 'noopener', class: 'font-semibold underline underline-offset-2', 'data-link-ceee': l.chave }, `${l.texto} ↗`)));
     }
 
+    // Situação das fontes: completa no fim da página (#fontes); no topo (#fontes-alerta), só o que tem problema.
     function desenharFontes(agora) {
       const caixa = $('fontes');
+      const alerta = $('fontes-alerta');
       caixa.replaceChildren();
+      alerta.replaceChildren();
+      $('fontes-caixa').hidden = !estado.dados;
       if (!estado.dados) return;
       const estilo = {
         ok: 'border-emerald-200 bg-emerald-50 text-emerald-900',
         aviso: 'border-amber-300 bg-amber-50 text-amber-900',
         erro: 'border-red-300 bg-red-50 text-red-900',
       };
+      const linha = (s) =>
+        el('div', { class: `flex items-start gap-2 rounded-lg border px-3 py-2 text-sm ${estilo[s.nivel]}`, 'data-fonte': s.fonte, 'data-nivel': s.nivel },
+          el('span', { class: 'mt-0.5', html: icone(s.nivel === 'ok' ? 'ok' : 'alerta', 'icone-sm') }),
+          el('span', {}, s.texto, s.links ? linksDaCeee('mt-1') : null));
       for (const s of situacaoDasFontes(estado.dados.fontes, agora)) {
-        caixa.append(
-          el('div', { class: `flex items-start gap-2 rounded-lg border px-3 py-2 text-sm ${estilo[s.nivel]}`, 'data-fonte': s.fonte, 'data-nivel': s.nivel },
-            el('span', { class: 'mt-0.5', html: icone(s.nivel === 'ok' ? 'ok' : 'alerta', 'icone-sm') }),
-            el('span', {}, s.texto, s.links ? linksDaCeee('mt-1') : null)
-          )
-        );
+        caixa.append(linha(s));
+        if (s.nivel !== 'ok') alerta.append(linha(s));
       }
       if (estado.dados.avisoColeta) {
-        caixa.append(el('p', { class: 'text-xs text-slate-500' }, `Os dados podem estar atrasados: ${estado.dados.avisoColeta}`));
+        const atraso = () => el('p', { class: 'text-xs text-slate-500', 'data-atraso': '' }, `Os dados podem estar atrasados: ${estado.dados.avisoColeta}`);
+        caixa.append(atraso());
+        alerta.append(atraso());
       }
+    }
+
+    // Faltas de luz agora (não programadas): só no mapa da CEEE, que a pessoa abre no próprio navegador.
+    const MAPA_CEEE = CEEE_LINKS.find((l) => l.chave === 'faltas').url;
+    function linkMapaCeee(texto, extra = '') {
+      return el('a', { href: MAPA_CEEE, target: '_blank', rel: 'noopener', class: `inline-flex items-center gap-1.5 font-semibold text-sky-800 underline underline-offset-2 ${extra}`, 'data-mapa-ceee': '' },
+        el('span', { html: icone('luz', 'icone-sm') }), `${texto} ↗`);
     }
 
     function desenharFiltros() {
@@ -435,10 +455,15 @@
         caixaEstado.append(el('div', { class: 'rounded-lg border border-slate-200 bg-white p-6 text-center text-slate-600', 'data-vazio': '' },
           semLuz && soLuz ? 'A CEEE não publica dados de luz que o app consiga ler.' : texto,
           semLuz ? el('p', { class: 'mt-3 text-sm' }, soLuz ? 'Veja os desligamentos de luz direto no site da CEEE:' : 'A luz não aparece aqui agora. Veja no site da CEEE:') : null,
-          semLuz ? linksDaCeee('mt-1 justify-center text-sm text-sky-800') : null));
+          semLuz ? linksDaCeee('mt-1 justify-center text-sm text-sky-800') : null,
+          estado.filtro === 'luz' && !semLuz ? el('p', { class: 'mt-3 text-sm' }, 'Faltas de luz agora: ', linkMapaCeee('mapa da CEEE')) : null));
         return;
       }
 
+      if (estado.filtro === 'luz') {
+        lista.append(el('p', { class: 'rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600', 'data-dica-faltas': '' },
+          'Aqui estão os desligamentos programados. Faltas de luz agora: ', linkMapaCeee('mapa da CEEE')));
+      }
       for (const g of agruparPorDia(eventos, agora)) {
         lista.append(
           el('section', { 'data-grupo': g.chave, 'aria-label': g.titulo },
@@ -777,6 +802,7 @@
         );
       }
       caixa.append(lista);
+      caixa.append(el('p', { class: 'mt-3 text-sm text-slate-600' }, 'Faltou luz agora? ', linkMapaCeee('Veja as faltas e a previsão de volta no mapa da CEEE')));
     }
 
     // ---------- Avisos neste aparelho (Web Push) ----------
